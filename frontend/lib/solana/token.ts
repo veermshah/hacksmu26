@@ -25,6 +25,9 @@ export async function getOrCreateAssociatedTokenAccount(params: {
   if (!wallet.publicKey) {
     throw new Error("Wallet must be connected.");
   }
+  if (!wallet.sendTransaction) {
+    throw new Error("Wallet does not support sendTransaction().");
+  }
 
   const connection = createSolanaConnection();
   const owner = params.owner ?? wallet.publicKey;

@@ -156,7 +156,7 @@ function normalizeTranscriptFromData(data: MaybeRecord | undefined): {
                             : undefined,
                 } satisfies TranscriptSegment;
             })
-            .filter((entry): entry is TranscriptSegment => Boolean(entry));
+            .filter((entry) => entry !== null) as TranscriptSegment[];
 
         if (transcript.length > 0) {
             return {

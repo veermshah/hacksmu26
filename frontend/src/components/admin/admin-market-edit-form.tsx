@@ -19,7 +19,7 @@ export function AdminMarketEditForm({ market }: { market: Market }) {
     };
 
     const editableStatuses = ["draft", "pending_attestation", "upcoming"] as const;
-    const canEdit = editableStatuses.includes(market.status);
+    const canEdit = editableStatuses.includes(market.status as "draft" | "pending_attestation" | "upcoming");
 
     return (
         <form

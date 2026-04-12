@@ -1,6 +1,6 @@
 import type { Market, MarketOutcome, MarketStatus } from "@/types/domain";
 
-type MarketRecord = Pick<
+type MarketStatusSource = Pick<
     Market,
     | "status"
     | "close_time"
@@ -11,7 +11,7 @@ type MarketRecord = Pick<
 >;
 
 export function deriveMarketStatus(
-    market: MarketRecord,
+    market: MarketStatusSource,
     now = new Date(),
 ): MarketStatus {
     if (market.status === "cancelled") return "cancelled";
@@ -43,10 +43,10 @@ export function deriveMarketStatus(
     return "active";
 }
 
-export function withDerivedMarketStatus<T extends Market>(
+export function withDerivedMarketStatus<T extends MarketStatusSource>(
     market: T,
     now = new Date(),
-): T {
+): T & { status: MarketStatus } {
     return {
         ...market,
         status: deriveMarketStatus(market, now),

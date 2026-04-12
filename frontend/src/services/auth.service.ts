@@ -46,12 +46,13 @@ export async function getCurrentUser(): Promise<AppUser> {
 
     let data: AppUser | null = null;
     try {
+        const query = supabase
+            .from("users")
+            .select("*")
+            .eq("wallet_address", walletAddress)
+            .single();
         const result = await withTimeout(
-            supabase
-                .from("users")
-                .select("*")
-                .eq("wallet_address", walletAddress)
-                .single(),
+            query as unknown as Promise<{ data: AppUser | null; error: any }>,
             USER_LOOKUP_TIMEOUT_MS,
         );
         data = (result as { data: AppUser | null }).data;

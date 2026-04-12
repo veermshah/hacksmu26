@@ -253,7 +253,7 @@ export async function updateMarketAction(formData: FormData) {
 
     const { data: market } = await supabase
         .from("markets")
-        .select("status")
+        .select("status, close_time, resolved_at, resolver_user_id, creator_attestation_accepted, resolver_attestation_accepted")
         .eq("id", marketId)
         .single();
     if (!market) {

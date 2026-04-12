@@ -1,6 +1,10 @@
 import { BN, type Idl } from "@coral-xyz/anchor/dist/browser/index.js";
-import { getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { PublicKey, SystemProgram } from "@solana/web3.js";
+import {
+  ASSOCIATED_TOKEN_PROGRAM_ID,
+  TOKEN_PROGRAM_ID,
+  getAssociatedTokenAddressSync,
+} from "@solana/spl-token";
+import { PublicKey, SYSVAR_RENT_PUBKEY, SystemProgram } from "@solana/web3.js";
 import { createHackOddsProgram } from "../anchor/client";
 import {
   deriveConfigPda,
@@ -287,6 +291,9 @@ export async function initializeMarket(input: InitializeMarketInput, wallet: Wal
       vaultAuthority: vaultAuthorityPda,
       vaultTokenAccount,
       vaultState: vaultStatePda,
+      systemProgram: SystemProgram.programId,
+      tokenProgram: TOKEN_PROGRAM_ID,
+      associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
     })
     .rpc();
 
@@ -311,6 +318,7 @@ export async function initializeOutcomes(input: InitializeOutcomesInput, wallet:
       config: configPda,
       market: marketPda,
       outcome: outcomePda,
+      systemProgram: SystemProgram.programId,
     })
     .rpc();
 
@@ -342,6 +350,10 @@ export async function buyShares(input: BuySharesInput, wallet: WalletSigner, idl
       vaultTokenAccount,
       vaultAuthority: vaultAuthorityPda,
       mint: getShcMint(),
+      systemProgram: SystemProgram.programId,
+      tokenProgram: TOKEN_PROGRAM_ID,
+      associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+      rent: SYSVAR_RENT_PUBKEY,
     })
     .rpc();
 
@@ -373,6 +385,7 @@ export async function sellShares(input: SellSharesInput, wallet: WalletSigner, i
       vaultTokenAccount,
       vaultAuthority: vaultAuthorityPda,
       mint: getShcMint(),
+      tokenProgram: TOKEN_PROGRAM_ID,
     })
     .rpc();
 
@@ -436,6 +449,7 @@ export async function claimPayout(input: ClaimPayoutInput, wallet: WalletSigner,
       vaultTokenAccount,
       vaultAuthority: vaultAuthorityPda,
       mint: getShcMint(),
+      tokenProgram: TOKEN_PROGRAM_ID,
     })
     .rpc();
 }

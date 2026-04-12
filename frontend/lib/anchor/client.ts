@@ -43,5 +43,8 @@ export function createHackOddsProgram(
 ): Program {
   // TODO: Replace Program<any> usage with generated HackOdds IDL types from contracts build artifacts.
   const provider = createAnchorProvider(wallet, connection);
-  return new (Program as any)(idl, getHackOddsProgramId(), provider);
+  // Anchor 0.30+ constructor is (idl, provider) — programId comes from idl.address.
+  // Passing (idl, programId, provider) shifts args so provider lands in the
+  // "coder" slot, breaking account deserialization entirely.
+  return new (Program as any)(idl, provider);
 }

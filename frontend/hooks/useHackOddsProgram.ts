@@ -84,6 +84,7 @@ export function useHackOddsProgram(idl?: Idl) {
   return {
     idl: idl ?? getBundledHackOddsIdl(),
     walletSigner,
+    walletAddress: wallet.publicKey?.toBase58() ?? null,
     walletConnected: wallet.connected,
     connection,
     network,

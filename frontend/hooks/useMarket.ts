@@ -29,6 +29,7 @@ import { useHackOddsProgram } from "./useHackOddsProgram";
 export function useMarket(idl?: Idl) {
   const {
     walletSigner,
+    walletAddress,
     walletConnected,
     readEnvErrors,
     writeEnvErrors,
@@ -153,6 +154,7 @@ export function useMarket(idl?: Idl) {
 
   return {
     hasMissingEnv,
+    walletAddress,
     walletConnected,
     canReadFromChain,
     canWriteToChain,

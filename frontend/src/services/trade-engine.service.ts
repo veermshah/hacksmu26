@@ -9,6 +9,7 @@ import {
     mockPositions,
     mockTrades,
 } from "@/lib/mock-data";
+import { updatePricesAfterTrade } from "@/lib/odds";
 
 const tradeInputSchema = z.object({
     userId: z.string().min(1),
@@ -24,6 +25,7 @@ export async function placeTrade(input: PlaceTradeInput) {
     const supabase = await createServerSupabaseClient();
 
     if (!supabase) {
+        // ── Mock (no Supabase) path ────────────────────────────────────────
         const market = mockMarkets.find(
             (item) => item.id === validated.marketId,
         );
@@ -80,11 +82,26 @@ export async function placeTrade(input: PlaceTradeInput) {
 
         if (outcome) {
             outcome.volume += totalCost;
-            // TODO: Replace with a real pricing curve (LMSR / CPMM / orderbook hybrid).
-            outcome.current_price = Math.min(
-                0.95,
-                outcome.current_price + validated.quantity * 0.0001,
+
+            // Normalize ALL outcomes in the market so percentages sum to 100%.
+            const marketOutcomes = mockOutcomes.filter(
+                (o) => o.market_id === validated.marketId,
             );
+            const tradedIdx = marketOutcomes.findIndex(
+                (o) => o.id === validated.outcomeId,
+            );
+
+            if (tradedIdx !== -1) {
+                const rawPrices = marketOutcomes.map((o) => o.current_price);
+                const newPrices = updatePricesAfterTrade(
+                    rawPrices,
+                    tradedIdx,
+                    validated.quantity,
+                );
+                marketOutcomes.forEach((o, i) => {
+                    o.current_price = newPrices[i];
+                });
+            }
         }
 
         mockTrades.push({
@@ -109,7 +126,7 @@ export async function placeTrade(input: PlaceTradeInput) {
         };
     }
 
-    // Use a transaction-style flow with deterministic updates for MVP consistency.
+    // ── Supabase path ──────────────────────────────────────────────────────
     const { data: outcome } = await supabase
         .from("market_outcomes")
         .select("*")
@@ -196,17 +213,45 @@ export async function placeTrade(input: PlaceTradeInput) {
         tx_signature: null,
     });
 
-    const updatedPrice = Math.min(
-        0.95,
-        Number(outcome.current_price) + validated.quantity * 0.0001,
-    );
-    await supabase
+    // Fetch ALL outcomes for this market, normalize prices, and write them all back.
+    // This guarantees the displayed percentages always sum to 100%.
+    const { data: allOutcomes } = await supabase
         .from("market_outcomes")
-        .update({
-            current_price: updatedPrice,
-            volume: Number(outcome.volume) + totalCost,
-        })
-        .eq("id", validated.outcomeId);
+        .select("id, current_price, volume")
+        .eq("market_id", validated.marketId)
+        .order("id");
+
+    if (allOutcomes && allOutcomes.length > 0) {
+        const tradedIdx = allOutcomes.findIndex(
+            (o) => o.id === validated.outcomeId,
+        );
+
+        if (tradedIdx !== -1) {
+            const rawPrices = allOutcomes.map((o) => Number(o.current_price));
+            const newPrices = updatePricesAfterTrade(
+                rawPrices,
+                tradedIdx,
+                validated.quantity,
+            );
+
+            await Promise.all(
+                allOutcomes.map((o, i) =>
+                    supabase
+                        .from("market_outcomes")
+                        .update({
+                            current_price: newPrices[i],
+                            ...(o.id === validated.outcomeId
+                                ? {
+                                      volume:
+                                          Number(o.volume ?? 0) + totalCost,
+                                  }
+                                : {}),
+                        })
+                        .eq("id", o.id),
+                ),
+            );
+        }
+    }
 
     await supabase.from("activity_events").insert({
         user_id: validated.userId,
@@ -223,8 +268,6 @@ export async function placeTrade(input: PlaceTradeInput) {
     revalidatePath("/markets");
     revalidatePath(`/markets/${validated.marketId}`);
     revalidatePath("/portfolio");
-    revalidatePath("/activity");
-
     return {
         ok: true,
         message: "Trade placed successfully.",

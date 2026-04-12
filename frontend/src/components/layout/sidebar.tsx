@@ -1,11 +1,11 @@
 import Link from "next/link";
 
 const navItems = [
+    { href: "/about", label: "About" },
     { href: "/markets", label: "Markets" },
     { href: "/portfolio", label: "Portfolio" },
     { href: "/leaderboard", label: "Leaderboard" },
-    { href: "/activity", label: "Activity" },
-    { href: "/admin", label: "Admin" },
+    { href: "/admin", label: "Admin" }
 ];
 
 export function Sidebar() {

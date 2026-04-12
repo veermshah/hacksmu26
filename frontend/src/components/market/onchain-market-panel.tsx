@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { normalizeOnchainBps, toRoundedPercentages } from "@/lib/odds";
 import type { BuySharesInput, SellSharesInput } from "../../../types/onchain";
 import { useHackOddsIdl } from "../../../hooks/useHackOddsIdl";
 import { useMarket } from "../../../hooks/useMarket";
@@ -18,6 +19,7 @@ export function OnchainMarketPanel({ slug }: { slug: string }) {
 
   const {
     hasMissingEnv,
+    walletAddress,
     walletConnected,
     canWriteToChain,
     writeEnvErrors,
@@ -47,6 +49,13 @@ export function OnchainMarketPanel({ slug }: { slug: string }) {
   }, [idl, slug, loadMarketDetails, refreshPortfolio]);
 
   const primaryOutcome = useMemo(() => selectedMarket?.outcomes[0] ?? null, [selectedMarket]);
+
+  // Normalize on-chain BPS values so displayed percentages always sum to 100%.
+  const normalizedPcts = useMemo(() => {
+    if (!selectedMarket?.outcomes.length) return [];
+    const bps = selectedMarket.outcomes.map((o) => o.impliedPriceBps);
+    return toRoundedPercentages(normalizeOnchainBps(bps));
+  }, [selectedMarket]);
   const idlReady = !!idl && !idlLoading;
   const writeDisabledReason = !walletConnected
     ? "Connect wallet to trade on-chain."
@@ -101,6 +110,10 @@ export function OnchainMarketPanel({ slug }: { slug: string }) {
         <p className="text-xs text-slate-400">SHC Balance: {shcBalance.uiAmount.toLocaleString()}</p>
       </div>
 
+      <p className="mt-2 text-xs text-slate-500">
+        Connected wallet: {walletAddress ?? "not connected"}
+      </p>
+
       {hasMissingEnv ? (
         <div className="mt-4 rounded-xl border border-amber-700/70 bg-amber-900/20 p-3 text-sm text-amber-200">
           Missing required Solana env vars for trading. Fill `frontend/.env.local` before using on-chain actions.
@@ -117,13 +130,21 @@ export function OnchainMarketPanel({ slug }: { slug: string }) {
         <p className="text-sm text-slate-300">{marketMessage}</p>
 
         <div className="grid gap-2 sm:grid-cols-2">
-          {selectedMarket?.outcomes.map((outcome) => (
+          {selectedMarket?.outcomes.map((outcome, idx) => (
             <div key={outcome.publicKey} className="rounded-lg border border-slate-800 p-2 text-sm">
               <p className="font-medium">{outcome.label}</p>
               <p className="text-slate-400">Shares: {outcome.totalShares.toString()}</p>
               <p className="text-slate-400">Price (bps): {outcome.impliedPriceBps}</p>
+              <p className="font-semibold text-cyan-300">
+                {normalizedPcts[idx] ?? 0}%
+              </p>
             </div>
           ))}
+          {normalizedPcts.length > 0 && (
+            <p className="col-span-full text-xs text-slate-500">
+              Displayed % are normalized from on-chain market state.
+            </p>
+          )}
         </div>
       </div>
 

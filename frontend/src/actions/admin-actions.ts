@@ -1,6 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import type { MarketDraft } from "@/types/ai-market";
+import { coerceMarketDraft, validateMarketDraft } from "@/lib/market-draft";
 import { createServerSupabaseClient } from "@/supabase/server";
 import { slugify } from "@/lib/utils";
 
@@ -12,10 +14,57 @@ export async function createMarketAction(formData: FormData) {
     const closeTime = String(formData.get("closeTime") ?? "");
     const resolutionSource = String(formData.get("resolutionSource") ?? "");
     const resolutionRules = String(formData.get("resolutionRules") ?? "");
+    const suggestedResolver = String(formData.get("suggestedResolver") ?? "");
+    const aiReasoning = String(formData.get("aiReasoning") ?? "");
+    const aiQuality = String(formData.get("aiQuality") ?? "warn");
+    const aiWarnings = String(formData.get("aiWarnings") ?? "")
+        .split("\n")
+        .map((item) => item.trim())
+        .filter(Boolean);
     const outcomes = String(formData.get("outcomes") ?? "Yes,No")
         .split(",")
         .map((item) => item.trim())
         .filter(Boolean);
+
+    let draft: MarketDraft;
+    try {
+        draft = coerceMarketDraft({
+            title,
+            description,
+            market_type: marketType,
+            outcomes,
+            close_time: closeTime,
+            resolution_source: resolutionSource,
+            resolution_rules: resolutionRules,
+            suggested_resolver: suggestedResolver,
+            ai_reasoning: aiReasoning,
+            quality:
+                aiQuality === "good" || aiQuality === "warn" || aiQuality === "reject"
+                    ? aiQuality
+                    : "warn",
+            quality_warnings: aiWarnings,
+        });
+    } catch (error) {
+        return {
+            ok: false,
+            message:
+                error instanceof Error
+                    ? error.message
+                    : "Draft is malformed and could not be saved.",
+        };
+    }
+
+    const validation = validateMarketDraft(draft);
+
+    if (!validation.canSave) {
+        return {
+            ok: false,
+            message: validation.issues
+                .filter((issue) => issue.severity === "error")
+                .map((issue) => issue.message)
+                .join(" "),
+        };
+    }
 
     if (!supabase) {
         return { ok: true, message: "Market created in mock mode." };
@@ -24,13 +73,13 @@ export async function createMarketAction(formData: FormData) {
     const { data: market, error } = await supabase
         .from("markets")
         .insert({
-            title,
-            slug: slugify(title),
-            description,
-            market_type: marketType,
-            close_time: closeTime,
-            resolution_source: resolutionSource,
-            resolution_rules: resolutionRules,
+            title: draft.title,
+            slug: slugify(draft.title),
+            description: draft.description,
+            market_type: draft.market_type,
+            close_time: draft.close_time,
+            resolution_source: draft.resolution_source,
+            resolution_rules: draft.resolution_rules,
             status: "upcoming",
             created_by: "00000000-0000-0000-0000-000000000001",
             dispute_window_minutes: 60,
@@ -46,11 +95,11 @@ export async function createMarketAction(formData: FormData) {
     }
 
     await supabase.from("market_outcomes").insert(
-        outcomes.map((label) => ({
+        draft.outcomes.map((label) => ({
             market_id: market.id,
             label,
             symbol: slugify(label).toUpperCase(),
-            current_price: 1 / outcomes.length,
+            current_price: 1 / draft.outcomes.length,
             volume: 0,
         })),
     );
@@ -165,5 +214,4 @@ export async function resolveMarketAction(formData: FormData): Promise<void> {
     revalidatePath("/admin");
     revalidatePath("/markets");
     revalidatePath("/portfolio");
-    revalidatePath("/activity");
 }

@@ -3,10 +3,12 @@ import { Card, CardDescription, CardTitle } from "@/components/ui/card";
 import { TradeForm } from "@/components/market/trade-form";
 import { PriceBadge } from "@/components/market/price-badge";
 import { MarketActivityFeed } from "@/components/market/market-activity-feed";
+import { ExplorerLink } from "@/components/ui/explorer-link";
 import { getCurrentUser } from "@/services/auth.service";
 import { getActivity, getMarketBySlug } from "@/services/markets.service";
 import { formatDateTime } from "@/lib/format";
 import { OnchainMarketPanel } from "@/components/market/onchain-market-panel";
+import { impliedOddsFromState, toRoundedPercentages } from "@/lib/odds";
 
 export default async function MarketDetailPage({
     params,
@@ -26,6 +28,9 @@ export default async function MarketDetailPage({
         notFound();
     }
 
+    // Normalize displayed probabilities so they always sum to 100%.
+    const normalizedPcts = toRoundedPercentages(impliedOddsFromState(outcomes));
+
     const relatedActivity = activity
         .filter((event) => event.market_id === market.id)
         .slice(0, 8);
@@ -34,10 +39,19 @@ export default async function MarketDetailPage({
         <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
             <div className="space-y-6">
                 <Card>
-                    <CardTitle>{market.title}</CardTitle>
-                    <CardDescription className="mt-2">
-                        {market.description}
-                    </CardDescription>
+                    <div className="flex items-start justify-between gap-3">
+                        <div>
+                            <CardTitle>{market.title}</CardTitle>
+                            <CardDescription className="mt-2">
+                                {market.description}
+                            </CardDescription>
+                        </div>
+                        <ExplorerLink
+                            type="account"
+                            value={market.onchain_market_id}
+                            label="On-chain Account"
+                        />
+                    </div>
 
                     <div className="mt-4 grid gap-4 sm:grid-cols-2">
                         <Meta
@@ -56,7 +70,7 @@ export default async function MarketDetailPage({
                     </div>
 
                     <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                        {outcomes.map((outcome) => (
+                        {outcomes.map((outcome, idx) => (
                             <div
                                 key={outcome.id}
                                 className="rounded-xl border border-slate-800 p-3"
@@ -65,7 +79,9 @@ export default async function MarketDetailPage({
                                     {outcome.label}
                                 </p>
                                 <div className="mt-2 flex items-center justify-between">
-                                    <PriceBadge price={outcome.current_price} />
+                                    <PriceBadge
+                                        price={normalizedPcts[idx] / 100}
+                                    />
                                     <span className="text-xs text-slate-400">
                                         Vol {outcome.volume.toFixed(0)}
                                     </span>
@@ -73,6 +89,9 @@ export default async function MarketDetailPage({
                             </div>
                         ))}
                     </div>
+                    <p className="mt-2 text-xs text-slate-500">
+                        Displayed odds are normalized from market state and always sum to 100%.
+                    </p>
                 </Card>
 
                 <Card>
@@ -89,15 +108,18 @@ export default async function MarketDetailPage({
                         {trades.slice(0, 10).map((trade) => (
                             <div
                                 key={trade.id}
-                                className="rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2"
+                                className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2"
                             >
-                                <p>
-                                    Qty {trade.quantity} @{" "}
-                                    {trade.price.toFixed(2)} credits
-                                </p>
-                                <p className="text-xs text-slate-400">
-                                    {formatDateTime(trade.created_at)}
-                                </p>
+                                <div>
+                                    <p>
+                                        Qty {trade.quantity} @{" "}
+                                        {trade.price.toFixed(2)} credits
+                                    </p>
+                                    <p className="text-xs text-slate-400">
+                                        {formatDateTime(trade.created_at)}
+                                    </p>
+                                </div>
+                                <ExplorerLink type="tx" value={trade.tx_signature} />
                             </div>
                         ))}
                     </div>

@@ -10,6 +10,7 @@ import { useHackOddsProgram } from "./useHackOddsProgram";
 export function usePortfolio(idl?: Idl) {
   const {
     walletSigner,
+    walletConnected,
     readEnvErrors,
     writeEnvErrors,
     canReadFromChain,
@@ -78,6 +79,9 @@ export function usePortfolio(idl?: Idl) {
 
   return {
     hasMissingEnv,
+    walletConnected,
+    canReadFromChain,
+    walletAddress,
     loading,
     error,
     positions,

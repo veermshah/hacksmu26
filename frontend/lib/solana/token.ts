@@ -1,4 +1,5 @@
 import {
+  TOKEN_PROGRAM_ID,
   createAssociatedTokenAccountInstruction,
   getAssociatedTokenAddressSync,
 } from "@solana/spl-token";
@@ -53,16 +54,30 @@ export async function getShcBalance(walletAddress: string): Promise<{ amount: bi
   const owner = new PublicKey(walletAddress);
   const connection = createSolanaConnection();
   const mint = getShcMint();
-  const ata = getAssociatedTokenAddressSync(mint, owner);
+  const accounts = await connection.getParsedTokenAccountsByOwner(owner, {
+    mint,
+    programId: TOKEN_PROGRAM_ID,
+  });
 
-  const info = await connection.getAccountInfo(ata);
-  if (!info) {
+  if (accounts.value.length === 0) {
     return { amount: 0n, uiAmount: 0 };
   }
 
-  const balance = await connection.getTokenAccountBalance(ata);
+  let amount = 0n;
+  let uiAmount = 0;
+
+  for (const account of accounts.value) {
+    const tokenAmount = account.account.data.parsed.info.tokenAmount as {
+      amount?: string;
+      uiAmount?: number | null;
+    };
+
+    amount += BigInt(tokenAmount.amount ?? "0");
+    uiAmount += tokenAmount.uiAmount ?? 0;
+  }
+
   return {
-    amount: BigInt(balance.value.amount),
-    uiAmount: balance.value.uiAmount ?? 0,
+    amount,
+    uiAmount,
   };
 }

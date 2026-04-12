@@ -1,13 +1,20 @@
 import { PortfolioSummary } from "@/components/portfolio/portfolio-summary";
+import { ProgramTransactionsCard } from "@/components/portfolio/program-transactions-card";
 import { Card, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
-import { formatCredits, formatDateTime } from "@/lib/format";
+import { formatCredits } from "@/lib/format";
 import { getCurrentUser } from "@/services/auth.service";
-import { getPortfolio } from "@/services/markets.service";
+import {
+    getPortfolio,
+    getProgramTransactionsPage,
+} from "@/services/markets.service";
 
 export default async function PortfolioPage() {
     const user = await getCurrentUser();
-    const { balance, positions, trades } = await getPortfolio(user.id);
+    const [{ balance, positions }, txPage] = await Promise.all([
+        getPortfolio(user.id),
+        getProgramTransactionsPage(undefined, 25),
+    ]);
 
     return (
         <div className="space-y-6">
@@ -40,25 +47,10 @@ export default async function PortfolioPage() {
                 </div>
             </Card>
 
-            <Card>
-                <CardTitle>Trade History</CardTitle>
-                <div className="mt-4 space-y-2">
-                    {trades.map((trade) => (
-                        <div
-                            key={trade.id}
-                            className="rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2"
-                        >
-                            <p className="text-sm">
-                                {trade.quantity} shares | Cost{" "}
-                                {formatCredits(trade.total_cost)}
-                            </p>
-                            <p className="text-xs text-slate-400">
-                                {formatDateTime(trade.created_at)}
-                            </p>
-                        </div>
-                    ))}
-                </div>
-            </Card>
+            <ProgramTransactionsCard
+                initialTransactions={txPage.transactions}
+                initialCursor={txPage.nextCursor}
+            />
         </div>
     );
 }

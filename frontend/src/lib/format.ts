@@ -4,8 +4,9 @@ export function formatCredits(value: number): string {
     }).format(value);
 }
 
+/** Format a single probability (0–1) as a whole-number percentage. */
 export function formatPercent(value: number): string {
-    return `${(value * 100).toFixed(1)}%`;
+    return `${Math.round(Math.max(0, Math.min(1, value)) * 100)}%`;
 }
 
 export function formatDateTime(value: string): string {

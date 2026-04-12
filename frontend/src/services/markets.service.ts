@@ -19,11 +19,59 @@ import {
     mockUsers,
 } from "@/lib/mock-data";
 import { createServerSupabaseClient } from "@/supabase/server";
+import { PublicKey } from "@solana/web3.js";
+import { createSolanaConnection } from "../../lib/solana/connection";
 
 type DashboardData = {
     markets: Market[];
     outcomes: MarketOutcome[];
 };
+
+export type ProgramTransaction = {
+    signature: string;
+    blockTime: number | null;
+    error: boolean;
+};
+
+export type ProgramTransactionPage = {
+    transactions: ProgramTransaction[];
+    nextCursor: string | null;
+};
+
+export async function getProgramTransactionsPage(
+    cursor?: string,
+    limit = 25,
+): Promise<ProgramTransactionPage> {
+    const programId = process.env.NEXT_PUBLIC_HACKODDS_PROGRAM_ID;
+    if (!programId) {
+        return { transactions: [], nextCursor: null };
+    }
+
+    try {
+        const account = new PublicKey(programId);
+        const connection = createSolanaConnection();
+        const boundedLimit = Math.max(1, Math.min(limit, 100));
+        const signatures = await connection.getSignaturesForAddress(account, {
+            before: cursor,
+            limit: boundedLimit,
+        });
+
+        const transactions = signatures.map((entry) => ({
+            signature: entry.signature,
+            blockTime: entry.blockTime ?? null,
+            error: entry.err !== null,
+        }));
+
+        const nextCursor =
+            signatures.length === boundedLimit
+                ? signatures[signatures.length - 1]?.signature ?? null
+                : null;
+
+        return { transactions, nextCursor };
+    } catch {
+        return { transactions: [], nextCursor: null };
+    }
+}
 
 export async function getUsers(): Promise<AppUser[]> {
     const supabase = await createServerSupabaseClient();

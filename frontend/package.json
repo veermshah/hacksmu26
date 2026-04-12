@@ -9,6 +9,10 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@coral-xyz/anchor": "^0.32.1",
+    "@noble/curves": "^2.0.1",
+    "@noble/hashes": "^2.2.0",
+    "@solana/spl-token": "^0.4.14",
     "@solana/wallet-adapter-base": "^0.9.27",
     "@solana/wallet-adapter-react": "^0.15.39",
     "@solana/wallet-adapter-react-ui": "^0.9.39",
@@ -16,18 +20,28 @@
     "@solana/web3.js": "^1.98.4",
     "@supabase/ssr": "^0.10.2",
     "@supabase/supabase-js": "^2.103.0",
+    "base-x": "^5.0.1",
+    "bn.js": "^5.2.3",
+    "bs58": "^6.0.0",
+    "buffer-layout": "^1.2.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
+    "eventemitter3": "^5.0.4",
+    "inherits": "^2.0.4",
     "lucide-react": "^1.8.0",
     "next": "16.2.3",
+    "pako": "^2.1.0",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "recharts": "^3.8.1",
+    "safe-buffer": "^5.2.1",
     "tailwind-merge": "^3.5.0",
+    "tslib": "^2.8.1",
     "zod": "^4.3.6"
   },
   "devDependencies": {
+    "@jridgewell/sourcemap-codec": "^1.5.5",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
@@ -35,6 +49,6 @@
     "eslint": "^9",
     "eslint-config-next": "16.2.3",
     "tailwindcss": "^4",
-    "typescript": "^5"
+    "typescript": "5.9.3"
   }
 }

@@ -4,37 +4,68 @@ import {
   Keypair,
   PublicKey,
   clusterApiUrl,
+  LAMPORTS_PER_SOL,
   sendAndConfirmTransaction,
+  SystemProgram,
+  Transaction,
 } from "@solana/web3.js";
 import {
   TOKEN_PROGRAM_ID,
   createInitializeMint2Instruction,
   getMinimumBalanceForRentExemptMint,
   MINT_SIZE,
-  createAssociatedTokenAccountInstruction,
+  createAssociatedTokenAccountIdempotentInstruction,
   getAssociatedTokenAddressSync,
+  mintTo,
+  getOrCreateAssociatedTokenAccount,
 } from "@solana/spl-token";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
 
 const CLUSTER = process.env.SOLANA_CLUSTER ?? "devnet";
 const RPC_URL = process.env.SOLANA_RPC_URL ?? clusterApiUrl(CLUSTER as "devnet");
 const DECIMALS = Number(process.env.SHC_DECIMALS ?? 6);
+const INITIAL_SUPPLY = Number(process.env.SHC_INITIAL_SUPPLY_BASE_UNITS ?? 0);
+const RECIPIENT = process.env.SHC_RECIPIENT;
 const PAYER_SECRET = process.env.SOLANA_PAYER_SECRET;
+const KEYPAIR_PATH = process.env.SOLANA_KEYPAIR_PATH ?? "~/.config/solana/id.json";
 
-if (!PAYER_SECRET) {
-  throw new Error("Missing SOLANA_PAYER_SECRET env var. Use a JSON array private key for a devnet wallet.");
+const expandHome = (p: string) => (p.startsWith("~/") ? resolve(homedir(), p.slice(2)) : p);
+
+const loadPayer = () => {
+  if (PAYER_SECRET) {
+    return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(PAYER_SECRET)));
+  }
+
+  const fullPath = expandHome(KEYPAIR_PATH);
+  const secret = JSON.parse(readFileSync(fullPath, "utf8")) as number[];
+  return Keypair.fromSecretKey(Uint8Array.from(secret));
+};
+
+if (Number.isNaN(DECIMALS) || DECIMALS < 0 || DECIMALS > 9) {
+  throw new Error("SHC_DECIMALS must be an integer between 0 and 9.");
 }
 
-const payer = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(PAYER_SECRET)));
+const payer = loadPayer();
 
 (async () => {
   const connection = new Connection(RPC_URL, "confirmed");
   const mint = Keypair.generate();
+  const recipient = new PublicKey(RECIPIENT ?? payer.publicKey);
 
   const rent = await getMinimumBalanceForRentExemptMint(connection);
-  const ata = getAssociatedTokenAddressSync(mint.publicKey, payer.publicKey);
+  const recipientAta = getAssociatedTokenAddressSync(mint.publicKey, recipient);
 
-  const tx = new (await import("@solana/web3.js")).Transaction().add(
-    (await import("@solana/web3.js")).SystemProgram.createAccount({
+  const balance = await connection.getBalance(payer.publicKey);
+  if (balance < 0.05 * LAMPORTS_PER_SOL) {
+    console.log("Low payer balance on", CLUSTER, "requesting airdrop...");
+    const airdropSig = await connection.requestAirdrop(payer.publicKey, LAMPORTS_PER_SOL);
+    await connection.confirmTransaction(airdropSig, "confirmed");
+  }
+
+  const tx = new Transaction().add(
+    SystemProgram.createAccount({
       fromPubkey: payer.publicKey,
       newAccountPubkey: mint.publicKey,
       space: MINT_SIZE,
@@ -48,21 +79,33 @@ const payer = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(PAYER_SECRET)));
       payer.publicKey,
       TOKEN_PROGRAM_ID,
     ),
-    createAssociatedTokenAccountInstruction(
+    createAssociatedTokenAccountIdempotentInstruction(
       payer.publicKey,
-      ata,
-      payer.publicKey,
+      recipientAta,
+      recipient,
       mint.publicKey,
-      TOKEN_PROGRAM_ID,
     ),
   );
 
-  const sig = await sendAndConfirmTransaction(connection, tx, [payer, mint]);
+  const createSig = await sendAndConfirmTransaction(connection, tx, [payer, mint]);
 
-  console.log("SHC mint created.");
+  if (INITIAL_SUPPLY > 0) {
+    const ata = await getOrCreateAssociatedTokenAccount(
+      connection,
+      payer,
+      mint.publicKey,
+      recipient,
+    );
+    await mintTo(connection, payer, mint.publicKey, ata.address, payer, INITIAL_SUPPLY);
+  }
+
+  console.log("SHC mint created");
   console.log("Cluster:", CLUSTER);
-  console.log("Signature:", sig);
-  console.log("Mint:", mint.publicKey.toBase58());
-  console.log("Payer ATA:", ata.toBase58());
-  console.log("Label this mint in UI as SolHackCoin (SHC)");
+  console.log("Create Signature:", createSig);
+  console.log("Mint Address:", mint.publicKey.toBase58());
+  console.log("Token Account Address:", recipientAta.toBase58());
+  console.log("Owner Wallet:", recipient.toBase58());
+  console.log("Decimals:", DECIMALS);
+  console.log("Initial Supply Minted (base units):", INITIAL_SUPPLY);
+  console.log("SPL mint does not enforce name/symbol. Display SolHackCoin (SHC) in frontend metadata.");
 })();

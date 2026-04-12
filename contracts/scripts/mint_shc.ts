@@ -1,19 +1,38 @@
 import "dotenv/config";
 import { Connection, Keypair, PublicKey, clusterApiUrl } from "@solana/web3.js";
 import { getOrCreateAssociatedTokenAccount, mintTo } from "@solana/spl-token";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
 
 const CLUSTER = process.env.SOLANA_CLUSTER ?? "devnet";
 const RPC_URL = process.env.SOLANA_RPC_URL ?? clusterApiUrl(CLUSTER as "devnet");
-const PAYER_SECRET = process.env.SOLANA_PAYER_SECRET;
 const SHC_MINT = process.env.SHC_MINT;
 const RECIPIENT = process.env.SHC_RECIPIENT;
-const AMOUNT = Number(process.env.SHC_MINT_AMOUNT ?? 1000000);
+const AMOUNT = Number(process.env.SHC_MINT_AMOUNT ?? 1_000_000);
+const PAYER_SECRET = process.env.SOLANA_PAYER_SECRET;
+const KEYPAIR_PATH = process.env.SOLANA_KEYPAIR_PATH ?? "~/.config/solana/id.json";
 
-if (!PAYER_SECRET || !SHC_MINT) {
-  throw new Error("Missing SOLANA_PAYER_SECRET or SHC_MINT env var.");
+const expandHome = (p: string) => (p.startsWith("~/") ? resolve(homedir(), p.slice(2)) : p);
+
+const loadPayer = () => {
+  if (PAYER_SECRET) {
+    return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(PAYER_SECRET)));
+  }
+
+  const fullPath = expandHome(KEYPAIR_PATH);
+  const secret = JSON.parse(readFileSync(fullPath, "utf8")) as number[];
+  return Keypair.fromSecretKey(Uint8Array.from(secret));
+};
+
+if (!SHC_MINT) {
+  throw new Error("Missing SHC_MINT env var.");
+}
+if (Number.isNaN(AMOUNT) || AMOUNT <= 0) {
+  throw new Error("SHC_MINT_AMOUNT must be a positive integer in base units.");
 }
 
-const payer = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(PAYER_SECRET)));
+const payer = loadPayer();
 
 (async () => {
   const connection = new Connection(RPC_URL, "confirmed");
@@ -36,10 +55,11 @@ const payer = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(PAYER_SECRET)));
     AMOUNT,
   );
 
-  console.log("Minted SHC.");
+  console.log("SHC minted");
   console.log("Cluster:", CLUSTER);
-  console.log("Signature:", sig);
-  console.log("Recipient:", recipient.toBase58());
-  console.log("Recipient ATA:", recipientAta.address.toBase58());
-  console.log("Amount (base units):", AMOUNT);
+  console.log("Mint Signature:", sig);
+  console.log("Mint Address:", mint.toBase58());
+  console.log("Recipient Wallet:", recipient.toBase58());
+  console.log("Recipient Token Account Address:", recipientAta.address.toBase58());
+  console.log("Amount Minted (base units):", AMOUNT);
 })();

@@ -6,6 +6,7 @@ import { MarketActivityFeed } from "@/components/market/market-activity-feed";
 import { getCurrentUser } from "@/services/auth.service";
 import { getActivity, getMarketBySlug } from "@/services/markets.service";
 import { formatDateTime } from "@/lib/format";
+import { OnchainMarketPanel } from "@/components/market/onchain-market-panel";
 
 export default async function MarketDetailPage({
     params,
@@ -106,11 +107,14 @@ export default async function MarketDetailPage({
             </div>
 
             <div>
-                <TradeForm
-                    userId={user.id}
-                    marketId={market.id}
-                    outcomes={outcomes}
-                />
+                <div className="space-y-6">
+                    <TradeForm
+                        userId={user.id}
+                        marketId={market.id}
+                        outcomes={outcomes}
+                    />
+                    <OnchainMarketPanel slug={slug} />
+                </div>
             </div>
         </div>
     );

@@ -1,7 +1,6 @@
 "use client";
 
 import { ReactNode, useMemo } from "react";
-import { clusterApiUrl } from "@solana/web3.js";
 import {
     ConnectionProvider,
     WalletProvider,
@@ -12,9 +11,10 @@ import {
     SolflareWalletAdapter,
 } from "@solana/wallet-adapter-wallets";
 import "@solana/wallet-adapter-react-ui/styles.css";
+import { getSolanaRpcUrl } from "../../../lib/solana/connection";
 
 export function WalletContextProvider({ children }: { children: ReactNode }) {
-    const endpoint = useMemo(() => clusterApiUrl("devnet"), []);
+    const endpoint = useMemo(() => getSolanaRpcUrl(), []);
     const wallets = useMemo(
         () => [new PhantomWalletAdapter(), new SolflareWalletAdapter()],
         [],

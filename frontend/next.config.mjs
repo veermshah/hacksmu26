@@ -6,10 +6,11 @@ const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 const monorepoRoot = path.resolve(projectRoot, "..");
 
 const nextConfig = {
+  // Keep dev file watching scoped to frontend to avoid scanning heavy contract artifacts.
   turbopack: {
-    root: monorepoRoot,
+    root: projectRoot,
   },
-  outputFileTracingRoot: monorepoRoot,
+  outputFileTracingRoot: projectRoot,
 };
 
 export default nextConfig;

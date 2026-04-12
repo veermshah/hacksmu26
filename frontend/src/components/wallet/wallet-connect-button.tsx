@@ -18,8 +18,11 @@ export function WalletConnectButton() {
     const syncedWalletRef = useRef<string | null>(null);
 
     useEffect(() => {
-        const nextWallet =
-            connected && walletAddress ? walletAddress : "DEV_USER_WALLET_1";
+        if (!connected || !walletAddress) {
+            return;
+        }
+
+        const nextWallet = walletAddress;
 
         if (syncedWalletRef.current === nextWallet) {
             return;
@@ -27,21 +30,12 @@ export function WalletConnectButton() {
 
         syncedWalletRef.current = nextWallet;
 
-        void (async () => {
-            await fetch("/api/mock-login", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ walletAddress: nextWallet }),
-            });
-
-            if (connected && walletAddress) {
-                await fetch("/api/faucet/shc", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ walletAddress }),
-                });
-            }
-        })();
+        // Keep wallet identity cookie in sync without triggering token mint side effects.
+        void fetch("/api/mock-login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ walletAddress: nextWallet }),
+        });
     }, [connected, walletAddress]);
 
     return (

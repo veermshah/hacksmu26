@@ -5,6 +5,34 @@ import { createServerSupabaseClient } from "@/supabase/server";
 import { ensureWalletUser } from "@/services/wallet-user.service";
 
 const MOCK_WALLET_COOKIE = "hackodds_wallet";
+const USER_LOOKUP_TIMEOUT_MS = 2500;
+
+function fallbackUser(walletAddress: string): AppUser {
+    return (
+        mockUsers.find((u) => u.wallet_address === walletAddress) ??
+        mockUsers.find((u) => u.role === "user") ??
+        mockUsers[0]
+    );
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        const timeout = setTimeout(
+            () => reject(new Error("Timed out while loading current user.")),
+            ms,
+        );
+
+        promise
+            .then((value) => {
+                clearTimeout(timeout);
+                resolve(value);
+            })
+            .catch((error) => {
+                clearTimeout(timeout);
+                reject(error);
+            });
+    });
+}
 
 export async function getCurrentUser(): Promise<AppUser> {
     const store = await cookies();
@@ -13,18 +41,24 @@ export async function getCurrentUser(): Promise<AppUser> {
 
     const supabase = await createServerSupabaseClient();
     if (!supabase) {
-        return (
-            mockUsers.find((u) => u.wallet_address === walletAddress) ??
-            mockUsers.find((u) => u.role === "user") ??
-            mockUsers[0]
-        );
+        return fallbackUser(walletAddress);
     }
 
-    const { data } = await supabase
-        .from("users")
-        .select("*")
-        .eq("wallet_address", walletAddress)
-        .single();
+    let data: AppUser | null = null;
+    try {
+        const result = await withTimeout(
+            supabase
+                .from("users")
+                .select("*")
+                .eq("wallet_address", walletAddress)
+                .single(),
+            USER_LOOKUP_TIMEOUT_MS,
+        );
+        data = (result as { data: AppUser | null }).data;
+    } catch {
+        // Avoid blocking page render if Supabase is unreachable in development.
+        return fallbackUser(walletAddress);
+    }
 
     if (!data) {
         try {

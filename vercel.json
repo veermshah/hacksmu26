@@ -1,7 +1,4 @@
 {
-  "buildCommand": "cd frontend && npm install --build-from-source && npm run build",
-  "outputDirectory": "frontend/.next",
-  "env": {
-    "LIGHTNINGCSS_LIBVIPS": "false"
-  }
+  "buildCommand": "npm install --build-from-source --workspaces && npm run build --workspace frontend",
+  "outputDirectory": "frontend/.next"
 }

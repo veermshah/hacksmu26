@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { Sparkles, ShieldAlert, ShieldCheck, WandSparkles } from "lucide-react";
+import { useEffect, useState, useTransition } from "react";
+import { Sparkles, ShieldAlert, ShieldCheck } from "lucide-react";
 import {
     attachOnchainMarketAction,
     createMarketAction,
@@ -30,8 +30,6 @@ import { useMarket } from "../../../hooks/useMarket";
 import { deriveMarketPda } from "../../../lib/solana/pdas";
 import { fetchMarketDetailsFromChain } from "../../../lib/solana/program";
 
-type CreateMode = "ai" | "manual";
-
 type EditableDraft = {
     title: string;
     description: string;
@@ -45,6 +43,17 @@ type EditableDraft = {
     quality: MarketDraftQuality;
     quality_warnings: string[];
 };
+
+type PendingOnchainInitMarket = {
+    id: string;
+    slug: string;
+    title: string;
+    marketType: string;
+    closeTime: string;
+    outcomes: string[];
+};
+
+const PENDING_ONCHAIN_STORAGE_KEY = "hackodds:pending-onchain-init";
 
 const EMPTY_DRAFT: EditableDraft = {
     title: "",
@@ -62,7 +71,124 @@ const EMPTY_DRAFT: EditableDraft = {
 
 function isDuplicateTransactionError(error: unknown): boolean {
     const message = error instanceof Error ? error.message : String(error);
-    return message.toLowerCase().includes("already been processed");
+    const normalized = message.toLowerCase();
+    return (
+        normalized.includes("already been processed") ||
+        normalized.includes("already processed")
+    );
+}
+
+function isInitializeMarketAlreadyInUseError(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error);
+    const normalized = message.toLowerCase();
+    const hasAlreadyInUse = normalized.includes("already in use");
+    const hasInitializeMarketLog = normalized.includes("instruction: initializemarket");
+    const hasAllocateAccountLog = normalized.includes("allocate: account");
+
+    return hasAlreadyInUse && (hasInitializeMarketLog || hasAllocateAccountLog);
+}
+
+function isAccountAlreadyInUseError(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error);
+    const normalized = message.toLowerCase();
+    return (
+        normalized.includes("already in use") ||
+        normalized.includes("account already exists") ||
+        normalized.includes("account in use")
+    );
+}
+
+function parsePendingOnchainInit(
+    value: string,
+): PendingOnchainInitMarket | null {
+    try {
+        const parsed = JSON.parse(value) as Record<string, unknown> | null;
+        if (!parsed || typeof parsed !== "object") {
+            return null;
+        }
+
+        const outcomes = Array.isArray(parsed.outcomes)
+            ? parsed.outcomes.filter(
+                  (item): item is string => typeof item === "string",
+              )
+            : null;
+
+        if (!outcomes) {
+            return null;
+        }
+
+        if (
+            typeof parsed.id !== "string" ||
+            typeof parsed.slug !== "string" ||
+            typeof parsed.title !== "string" ||
+            typeof parsed.marketType !== "string" ||
+            typeof parsed.closeTime !== "string"
+        ) {
+            return null;
+        }
+
+        return {
+            id: parsed.id,
+            slug: parsed.slug,
+            title: parsed.title,
+            marketType: parsed.marketType,
+            closeTime: parsed.closeTime,
+            outcomes,
+        };
+    } catch {
+        return null;
+    }
+}
+
+function extractErrorDetails(error: unknown): string {
+    if (error instanceof Error) {
+        const parts = [error.message];
+        const withCause = error as Error & { cause?: unknown };
+        const causeMessage =
+            withCause.cause instanceof Error
+                ? withCause.cause.message
+                : typeof withCause.cause === "string"
+                  ? withCause.cause
+                  : null;
+        if (causeMessage) {
+            parts.push(`cause: ${causeMessage}`);
+        }
+        return parts.filter(Boolean).join(" | ");
+    }
+
+    if (typeof error === "string") {
+        return error;
+    }
+
+    if (error && typeof error === "object") {
+        const record = error as Record<string, unknown>;
+        const message = typeof record.message === "string" ? record.message : null;
+        const name = typeof record.name === "string" ? record.name : null;
+        const code =
+            typeof record.code === "string" || typeof record.code === "number"
+                ? String(record.code)
+                : null;
+        const logs = Array.isArray(record.logs)
+            ? (record.logs as unknown[])
+                  .slice(-5)
+                  .map((entry) => String(entry))
+                  .join(" | ")
+            : null;
+
+        const json = (() => {
+            try {
+                return JSON.stringify(record);
+            } catch {
+                return null;
+            }
+        })();
+
+        return [name, code ? `code: ${code}` : null, message, logs ? `logs: ${logs}` : null]
+            .filter(Boolean)
+            .join(" | ");
+    }
+
+    return String(error);
 }
 
 function toEditableDraft(draft: MarketDraft): EditableDraft {
@@ -162,17 +288,20 @@ export function AdminMarketForm({
     users: AppUser[];
     currentUserId: string;
 }) {
-    const [mode, setMode] = useState<CreateMode>("ai");
     const [aiPrompt, setAiPrompt] = useState("");
     const [draft, setDraft] = useState<EditableDraft>(EMPTY_DRAFT);
     const [message, setMessage] = useState<string | null>(null);
     const [statusMessage, setStatusMessage] = useState<string | null>(null);
     const [onchainMessage, setOnchainMessage] = useState<string | null>(null);
+    const [onchainErrorDetail, setOnchainErrorDetail] = useState<string | null>(null);
+    const [pendingOnchainInit, setPendingOnchainInit] =
+        useState<PendingOnchainInitMarket | null>(null);
     const [usedFallback, setUsedFallback] = useState(false);
     const [resolverUserId, setResolverUserId] = useState("");
     const [creatorAttested, setCreatorAttested] = useState(false);
     const [isGenerating, startGenerate] = useTransition();
     const [isSaving, startSave] = useTransition();
+    const [isRetryingOnchainInit, startRetryOnchainInit] = useTransition();
     const { idl } = useHackOddsIdl();
     const {
         initializeMarket,
@@ -180,15 +309,205 @@ export function AdminMarketForm({
         walletConnected,
         canWriteToChain,
         error: onchainError,
+        clearError,
     } = useMarket(idl);
 
     const review = validateMarketDraft(toMarketDraft(draft));
+    const showOnchainHookError = Boolean(
+        onchainError &&
+            !onchainErrorDetail &&
+            (!onchainMessage || !onchainMessage.includes(onchainError)),
+    );
+
+    useEffect(() => {
+        if (pendingOnchainInit) {
+            return;
+        }
+
+        try {
+            const stored = localStorage.getItem(PENDING_ONCHAIN_STORAGE_KEY);
+            if (!stored) {
+                return;
+            }
+
+            const parsed = parsePendingOnchainInit(stored);
+            if (!parsed) {
+                return;
+            }
+
+            setPendingOnchainInit(parsed);
+            setOnchainMessage(
+                "On-chain setup is pending from a previous session. Connect wallet and click Initialize on-chain now to finish setup.",
+            );
+        } catch {
+            // Ignore localStorage issues in restricted environments.
+        }
+    }, [pendingOnchainInit]);
+
+    useEffect(() => {
+        try {
+            if (pendingOnchainInit) {
+                localStorage.setItem(
+                    PENDING_ONCHAIN_STORAGE_KEY,
+                    JSON.stringify(pendingOnchainInit),
+                );
+                return;
+            }
+
+            localStorage.removeItem(PENDING_ONCHAIN_STORAGE_KEY);
+        } catch {
+            // Ignore localStorage issues in restricted environments.
+        }
+    }, [pendingOnchainInit]);
 
     const updateDraft = <K extends keyof EditableDraft>(
         key: K,
         value: EditableDraft[K],
     ) => {
         setDraft((current) => ({ ...current, [key]: value }));
+    };
+
+    const initializeSavedMarketOnchain = async (
+        savedMarket: PendingOnchainInitMarket,
+    ): Promise<string> => {
+        const closeTimeSeconds = Math.floor(
+            new Date(savedMarket.closeTime).getTime() / 1000,
+        );
+
+        let marketDetails = await fetchMarketDetailsFromChain(
+            savedMarket.slug,
+            idl,
+        );
+
+        if (!marketDetails?.market) {
+            setOnchainMessage("initializeMarket step: creating market PDA...");
+            try {
+                await initializeMarket({
+                    marketSlug: savedMarket.slug,
+                    question: savedMarket.title,
+                    marketType: savedMarket.marketType,
+                    closeTime: closeTimeSeconds,
+                    outcomeCount: savedMarket.outcomes.length,
+                });
+            } catch (error) {
+                if (
+                    !isDuplicateTransactionError(error) &&
+                    !isInitializeMarketAlreadyInUseError(error) &&
+                    !isAccountAlreadyInUseError(error)
+                ) {
+                    throw new Error(
+                        `initializeMarket step failed: ${extractErrorDetails(error)}`,
+                    );
+                }
+            }
+
+            for (let attempt = 0; !marketDetails?.market && attempt < 6; attempt += 1) {
+                await new Promise((resolve) => setTimeout(resolve, 450));
+                marketDetails = await fetchMarketDetailsFromChain(
+                    savedMarket.slug,
+                    idl,
+                );
+            }
+
+            if (!marketDetails?.market) {
+                throw new Error(
+                    "initializeMarket step failed: market PDA not found after confirmation.",
+                );
+            }
+        } else {
+            setOnchainMessage("initializeMarket step: market PDA already exists. Skipping.");
+        }
+
+        const existingOutcomeIndexes = new Set(
+            marketDetails?.outcomes.map((outcome) => outcome.outcomeIndex) ?? [],
+        );
+
+        for (const [index, label] of savedMarket.outcomes.entries()) {
+            if (existingOutcomeIndexes.has(index)) {
+                continue;
+            }
+
+            setOnchainMessage(
+                `initializeOutcomes step: outcome ${index} (${label})`,
+            );
+            try {
+                await initializeOutcomes({
+                    marketSlug: savedMarket.slug,
+                    outcomeIndex: index,
+                    label,
+                });
+                existingOutcomeIndexes.add(index);
+            } catch (error) {
+                if (
+                    isDuplicateTransactionError(error) ||
+                    isAccountAlreadyInUseError(error)
+                ) {
+                    existingOutcomeIndexes.add(index);
+                    continue;
+                }
+
+                throw new Error(
+                    `initializeOutcomes step failed for outcome ${index} (${label}): ${extractErrorDetails(error)}`,
+                );
+            }
+        }
+
+        setOnchainMessage("initializeOutcomes step: verifying outcomes...");
+        const detailsAfterInit = await fetchMarketDetailsFromChain(
+            savedMarket.slug,
+            idl,
+        );
+        const initializedCount = detailsAfterInit?.outcomes.length ?? 0;
+        if (initializedCount < savedMarket.outcomes.length) {
+            throw new Error(
+                `initializeOutcomes step failed: Only ${initializedCount}/${savedMarket.outcomes.length} outcomes initialized on-chain.`,
+            );
+        }
+
+        setOnchainMessage("link step: linking on-chain market id...");
+        const [marketPda] = await deriveMarketPda(savedMarket.slug);
+        const linked = await attachOnchainMarketAction({
+            marketId: savedMarket.id,
+            onchainMarketId: marketPda.toBase58(),
+        });
+
+        if (!linked.ok) {
+            throw new Error(`link step failed: ${linked.message}`);
+        }
+
+        return "On-chain market initialized and linked successfully.";
+    };
+
+    const handleRetryOnchainInit = () => {
+        if (!pendingOnchainInit) {
+            return;
+        }
+
+        setOnchainMessage(null);
+        setOnchainErrorDetail(null);
+        clearError();
+        startRetryOnchainInit(async () => {
+            if (!walletConnected || !canWriteToChain) {
+                setOnchainMessage(
+                    "Connect wallet with write access, then click Initialize on-chain now.",
+                );
+                return;
+            }
+
+            try {
+                const successMessage = await initializeSavedMarketOnchain(
+                    pendingOnchainInit,
+                );
+                setOnchainMessage(successMessage);
+                setOnchainErrorDetail(null);
+                setPendingOnchainInit(null);
+            } catch (error) {
+                setOnchainMessage(
+                    "On-chain initialization paused. Fix the error and retry.",
+                );
+                setOnchainErrorDetail(extractErrorDetails(error));
+            }
+        });
     };
 
     const handleGenerate = () => {
@@ -221,6 +540,8 @@ export function AdminMarketForm({
     const handleSubmit = () => {
         setMessage(null);
         setOnchainMessage(null);
+        setOnchainErrorDetail(null);
+        clearError();
 
         startSave(async () => {
             const payload = toMarketDraft(draft);
@@ -249,160 +570,78 @@ export function AdminMarketForm({
                 return;
             }
 
+            const savedMarket: PendingOnchainInitMarket = {
+                id: result.market.id,
+                slug: result.market.slug,
+                title: result.market.title,
+                marketType: result.market.marketType,
+                closeTime: result.market.closeTime,
+                outcomes: result.market.outcomes,
+            };
+            setPendingOnchainInit(savedMarket);
+
             if (!walletConnected || !canWriteToChain) {
                 setOnchainMessage(
-                    "Market was created in the database, but the connected wallet could not initialize the on-chain market yet.",
+                    "Market saved. Connect wallet and click Initialize on-chain now to finish setup.",
                 );
                 return;
             }
 
             try {
-                const closeTimeSeconds = Math.floor(
-                    new Date(result.market.closeTime).getTime() / 1000,
+                const successMessage = await initializeSavedMarketOnchain(
+                    savedMarket,
                 );
-
-                try {
-                    await initializeMarket({
-                        marketSlug: result.market.slug,
-                        question: result.market.title,
-                        marketType: result.market.marketType,
-                        closeTime: closeTimeSeconds,
-                        outcomeCount: result.market.outcomes.length,
-                    });
-                } catch (error) {
-                    if (!isDuplicateTransactionError(error)) {
-                        throw error;
-                    }
-
-                    const existingMarket = await fetchMarketDetailsFromChain(
-                        result.market.slug,
-                        idl,
-                    );
-
-                    if (!existingMarket?.market) {
-                        throw error;
-                    }
-                }
-
-                for (const [index, label] of result.market.outcomes.entries()) {
-                    try {
-                        await initializeOutcomes({
-                            marketSlug: result.market.slug,
-                            outcomeIndex: index,
-                            label,
-                        });
-                    } catch (error) {
-                        const message =
-                            error instanceof Error ? error.message : String(error);
-
-                        if (
-                            !isDuplicateTransactionError(error) &&
-                            !message.toLowerCase().includes("already in use")
-                        ) {
-                            throw error;
-                        }
-                    }
-                }
-
-                const [marketPda] = await deriveMarketPda(result.market.slug);
-                const linked = await attachOnchainMarketAction({
-                    marketId: result.market.id,
-                    onchainMarketId: marketPda.toBase58(),
-                });
-
-                setOnchainMessage(
-                    linked.ok
-                        ? "On-chain market initialized and linked successfully."
-                        : linked.message,
-                );
+                setOnchainMessage(successMessage);
+                setOnchainErrorDetail(null);
+                setPendingOnchainInit(null);
             } catch (error) {
                 setOnchainMessage(
-                    error instanceof Error
-                        ? `Market saved, but on-chain initialization failed: ${error.message}`
-                        : "Market saved, but on-chain initialization failed.",
+                    "Market saved. On-chain initialization paused. Click Initialize on-chain now to retry.",
                 );
+                setOnchainErrorDetail(extractErrorDetails(error));
             }
         });
     };
 
     return (
         <div className="space-y-5">
-            <div className="grid gap-3 md:grid-cols-2">
-                <button
-                    type="button"
-                    onClick={() => setMode("ai")}
-                    className={`rounded-3xl border p-4 text-left transition ${
-                        mode === "ai"
-                            ? "border-cyan-400/60 bg-cyan-500/10 shadow-[0_0_40px_-20px_rgba(34,211,238,0.8)]"
-                            : "border-slate-800 bg-slate-950/60 hover:border-slate-700"
-                    }`}
-                >
-                    <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-                        <WandSparkles className="h-4 w-4 text-cyan-300" />
-                        Create with AI
+            <Card className="border-cyan-500/20 bg-[linear-gradient(135deg,rgba(8,145,178,0.18),rgba(15,23,42,0.92))]">
+                <div className="flex items-start justify-between gap-4">
+                    <div>
+                        <CardTitle className="flex items-center gap-2">
+                            <Sparkles className="h-5 w-5 text-cyan-300" />
+                            Draft a market from plain English
+                        </CardTitle>
+                        <CardDescription className="mt-2 max-w-2xl">
+                            Example: Create a market for whether judging ends before 5 PM tomorrow.
+                        </CardDescription>
                     </div>
-                    <p className="mt-2 text-sm text-slate-400">
-                        Turn a rough sentence into a structured draft, then review and edit it before saving.
-                    </p>
-                </button>
+                    <Badge className="border-cyan-400/30 bg-cyan-500/10 text-cyan-100">
+                        Draft only
+                    </Badge>
+                </div>
 
-                <button
-                    type="button"
-                    onClick={() => setMode("manual")}
-                    className={`rounded-3xl border p-4 text-left transition ${
-                        mode === "manual"
-                            ? "border-cyan-400/30 bg-slate-900/80"
-                            : "border-slate-800 bg-slate-950/60 hover:border-slate-700"
-                    }`}
-                >
-                    <div className="text-sm font-semibold text-slate-100">
-                        Start manually
+                <div className="mt-4 space-y-3">
+                    <Textarea
+                        value={aiPrompt}
+                        onChange={(event) => setAiPrompt(event.target.value)}
+                        placeholder="Describe the market idea in natural language..."
+                        className="min-h-28 border-cyan-950/60 bg-slate-950/70"
+                    />
+                    <div className="flex flex-wrap items-center gap-3">
+                        <Button
+                            type="button"
+                            onClick={handleGenerate}
+                            disabled={isGenerating || !aiPrompt.trim()}
+                        >
+                            {isGenerating ? "Generating draft..." : "Generate AI draft"}
+                        </Button>
+                        <p className="text-sm text-slate-400">
+                            The AI suggests a draft only. Nothing publishes automatically.
+                        </p>
                     </div>
-                    <p className="mt-2 text-sm text-slate-400">
-                        Fill everything by hand while still using the same review checks before save.
-                    </p>
-                </button>
-            </div>
-
-            {mode === "ai" ? (
-                <Card className="border-cyan-500/20 bg-[linear-gradient(135deg,rgba(8,145,178,0.18),rgba(15,23,42,0.92))]">
-                    <div className="flex items-start justify-between gap-4">
-                        <div>
-                            <CardTitle className="flex items-center gap-2">
-                                <Sparkles className="h-5 w-5 text-cyan-300" />
-                                Draft a market from plain English
-                            </CardTitle>
-                            <CardDescription className="mt-2 max-w-2xl">
-                                Example: Create a market for whether judging ends before 5 PM tomorrow.
-                            </CardDescription>
-                        </div>
-                        <Badge className="border-cyan-400/30 bg-cyan-500/10 text-cyan-100">
-                            Draft only
-                        </Badge>
-                    </div>
-
-                    <div className="mt-4 space-y-3">
-                        <Textarea
-                            value={aiPrompt}
-                            onChange={(event) => setAiPrompt(event.target.value)}
-                            placeholder="Describe the market idea in natural language..."
-                            className="min-h-28 border-cyan-950/60 bg-slate-950/70"
-                        />
-                        <div className="flex flex-wrap items-center gap-3">
-                            <Button
-                                type="button"
-                                onClick={handleGenerate}
-                                disabled={isGenerating || !aiPrompt.trim()}
-                            >
-                                {isGenerating ? "Generating draft..." : "Generate AI draft"}
-                            </Button>
-                            <p className="text-sm text-slate-400">
-                                The AI suggests a draft only. Nothing publishes automatically.
-                            </p>
-                        </div>
-                    </div>
-                </Card>
-            ) : null}
+                </div>
+            </Card>
 
             {statusMessage ? (
                 <div className="rounded-2xl border border-cyan-500/20 bg-cyan-500/10 p-4 text-sm text-cyan-50">
@@ -668,7 +907,30 @@ export function AdminMarketForm({
                     {onchainMessage ? (
                         <p className="text-sm text-cyan-200">{onchainMessage}</p>
                     ) : null}
-                    {onchainError && !onchainMessage ? (
+                    {pendingOnchainInit ? (
+                        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3">
+                            <p className="text-sm text-amber-100">
+                                On-chain setup is pending for market slug: {pendingOnchainInit.slug}
+                            </p>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                className="mt-3"
+                                onClick={handleRetryOnchainInit}
+                                disabled={isSaving || isRetryingOnchainInit}
+                            >
+                                {isRetryingOnchainInit
+                                    ? "Initializing on-chain..."
+                                    : "Initialize on-chain now"}
+                            </Button>
+                        </div>
+                    ) : null}
+                    {onchainErrorDetail ? (
+                        <p className="text-sm text-rose-200">
+                            {onchainErrorDetail}
+                        </p>
+                    ) : null}
+                    {showOnchainHookError ? (
                         <p className="text-sm text-amber-200">{onchainError}</p>
                     ) : null}
                 </div>

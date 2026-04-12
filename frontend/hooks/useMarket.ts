@@ -48,6 +48,10 @@ export function useMarket(idl?: Idl) {
     setRecentSignatures((prev) => [signature, ...prev].slice(0, 10));
   }, []);
 
+  const clearError = useCallback(() => {
+    setError(null);
+  }, []);
+
   const readBlockerMessage = useMemo(() => readEnvErrors[0] ?? "On-chain reads are not configured.", [readEnvErrors]);
   const writeBlockerMessage = useMemo(() => {
     if (!walletConnected) {
@@ -174,6 +178,7 @@ export function useMarket(idl?: Idl) {
     markets,
     selectedMarket,
     recentSignatures,
+    clearError,
     loadMarkets,
     loadMarketDetails,
     ...actions,

@@ -4,11 +4,10 @@ import { FairnessAttestation } from "@/components/admin/fairness-attestation";
 import { ResolutionForm } from "@/components/admin/resolution-form";
 import { StatusBadge } from "@/components/market/status-badge";
 import { PriceBadge } from "@/components/market/price-badge";
-import { MarketActivityFeed } from "@/components/market/market-activity-feed";
+import { ShareMarketCallCard } from "@/components/market/share-market-call-card";
 import { ExplorerLink } from "@/components/ui/explorer-link";
 import { getCurrentUser } from "@/services/auth.service";
 import {
-    getActivity,
     getMarketBySlug,
     getMarketResolution,
     getUsers,
@@ -23,10 +22,9 @@ export default async function MarketDetailPage({
     params: Promise<{ slug: string }>;
 }) {
     const { slug } = await params;
-    const [user, marketData, activity, users] = await Promise.all([
+    const [user, marketData, users] = await Promise.all([
         getCurrentUser(),
         getMarketBySlug(slug),
-        getActivity(),
         getUsers(),
     ]);
 
@@ -49,9 +47,10 @@ export default async function MarketDetailPage({
     // Normalize displayed probabilities so they always sum to 100%.
     const normalizedPcts = toRoundedPercentages(impliedOddsFromState(outcomes));
 
-    const relatedActivity = activity
-        .filter((event) => event.market_id === market.id)
-        .slice(0, 8);
+    const topOdds = outcomes
+        .slice(0, 2)
+        .map((outcome, index) => `${outcome.label}: ${normalizedPcts[index]}%`)
+        .join(" | ");
 
     return (
         <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
@@ -179,7 +178,17 @@ export default async function MarketDetailPage({
                     </div>
                 </Card>
 
-                <MarketActivityFeed events={relatedActivity} />
+                <ShareMarketCallCard
+                    market={{
+                        marketId: market.id,
+                        title: market.title,
+                        description: market.description,
+                        category: market.market_type,
+                        endTime: market.close_time,
+                        odds: topOdds || undefined,
+                        url: `/markets/${slug}`,
+                    }}
+                />
             </div>
 
             <div>

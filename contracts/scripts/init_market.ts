@@ -251,18 +251,39 @@ const sendInstruction = async (
     }
 
     console.log(`[init-market] Sending initializeOutcomes for ${index}:${label}...`);
-    const outcomeSig = await sendInstruction(
-      provider,
-      programId,
-      [
-        { pubkey: payer.publicKey, isSigner: true, isWritable: true },
-        { pubkey: configPda, isSigner: false, isWritable: false },
-        { pubkey: marketPda, isSigner: false, isWritable: true },
-        { pubkey: outcomePda, isSigner: false, isWritable: true },
-        { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-      ],
-      encodeInitializeOutcomeData(index, label),
-    );
+    const outcomeData = encodeInitializeOutcomeData(index, label);
+    let outcomeSig: string;
+
+    try {
+      outcomeSig = await sendInstruction(
+        provider,
+        programId,
+        [
+          { pubkey: payer.publicKey, isSigner: true, isWritable: true },
+          { pubkey: marketPda, isSigner: false, isWritable: true },
+          { pubkey: outcomePda, isSigner: false, isWritable: true },
+          { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+        ],
+        outcomeData,
+      );
+    } catch (modernOutcomeError) {
+      console.log(`[init-market] Modern outcome layout failed for ${index}:${label}, retrying legacy config layout...`);
+      console.error(modernOutcomeError);
+
+      outcomeSig = await sendInstruction(
+        provider,
+        programId,
+        [
+          { pubkey: payer.publicKey, isSigner: true, isWritable: true },
+          { pubkey: configPda, isSigner: false, isWritable: false },
+          { pubkey: marketPda, isSigner: false, isWritable: true },
+          { pubkey: outcomePda, isSigner: false, isWritable: true },
+          { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+        ],
+        outcomeData,
+      );
+    }
+
     console.log(`[init-market] initializeOutcomes signature ${index}:${label}:`, outcomeSig);
     outcomeSigs.push({ index, label, signature: outcomeSig });
   }

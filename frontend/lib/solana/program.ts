@@ -4,7 +4,13 @@ import {
   TOKEN_PROGRAM_ID,
   getAssociatedTokenAddressSync,
 } from "@solana/spl-token";
-import { PublicKey, SYSVAR_RENT_PUBKEY, SystemProgram } from "@solana/web3.js";
+import {
+  PublicKey,
+  SYSVAR_RENT_PUBKEY,
+  SystemProgram,
+  Transaction,
+  type Connection,
+} from "@solana/web3.js";
 import { createHackOddsProgram } from "../anchor/client";
 import {
   deriveConfigPda,
@@ -34,6 +40,7 @@ import type {
 } from "../../types/onchain";
 
 let cachedIdl: Idl | null = null;
+let initializeOutcomesLayoutHint: "modern" | "legacy" | null = null;
 
 function toStatus(raw: unknown): "open" | "closed" | "resolved" {
   const key = Object.keys(raw as Record<string, unknown>)[0];
@@ -51,6 +58,97 @@ function toBigInt(value: unknown): bigint {
     return BigInt(String((value as { toString: () => string }).toString()));
   }
   return 0n;
+}
+
+function toErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  if (typeof error === "string") {
+    return error;
+  }
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error);
+  }
+}
+
+function isConfigDiscriminatorMismatch(error: unknown): boolean {
+  const message = toErrorMessage(error);
+  const normalized = message.toLowerCase();
+  return (
+    normalized.includes("account: config") &&
+    (normalized.includes("accountdiscriminatormismatch") ||
+      normalized.includes("error number: 3002") ||
+      normalized.includes("8 byte discriminator did not match"))
+  );
+}
+
+function isAlreadyProcessedTransactionError(error: unknown): boolean {
+  const normalized = toErrorMessage(error).toLowerCase();
+  return (
+    normalized.includes("already been processed") ||
+    normalized.includes("already processed")
+  );
+}
+
+async function sendWalletSignedTransaction(
+  connection: Connection,
+  signer: ConnectedWalletSigner,
+  tx: Transaction,
+): Promise<string> {
+  // Always prepare the transaction before any send/sign attempt.
+  // Some wallets (Phantom, Solflare) throw generic "Unexpected error" when
+  // feePayer or recentBlockhash are missing, even though wallet-adapter is
+  // supposed to fill them in.
+  const { blockhash } = await connection.getLatestBlockhash("confirmed");
+  tx.feePayer = tx.feePayer ?? signer.publicKey;
+  tx.recentBlockhash = tx.recentBlockhash ?? blockhash;
+
+  let sendError: unknown = null;
+
+  if (signer.sendTransaction) {
+    try {
+      const signature = await signer.sendTransaction(tx, connection, {
+        preflightCommitment: "confirmed",
+        skipPreflight: false,
+      });
+      await connection.confirmTransaction(signature, "confirmed");
+      return signature;
+    } catch (error) {
+      sendError = error;
+    }
+  } else {
+    sendError = new Error("wallet sendTransaction unavailable");
+  }
+
+  // Fallback: signTransaction + sendRawTransaction.
+  // Try this for ANY sendTransaction failure — not just "Invalid arguments".
+  // Wallets can throw generic errors ("Unexpected error") from sendTransaction
+  // but work fine with signTransaction + manual sendRawTransaction, which is
+  // the same path Anchor's .rpc() uses successfully.
+  if (!signer.signTransaction) {
+    throw new Error(`wallet sendTransaction failed: ${toErrorMessage(sendError)}`);
+  }
+
+  const fallbackTx = new Transaction().add(...tx.instructions);
+  fallbackTx.feePayer = signer.publicKey;
+  fallbackTx.recentBlockhash = blockhash;
+
+  try {
+    const signedTx = await signer.signTransaction(fallbackTx);
+    const signature = await connection.sendRawTransaction(signedTx.serialize(), {
+      preflightCommitment: "confirmed",
+      skipPreflight: false,
+    });
+    await connection.confirmTransaction(signature, "confirmed");
+    return signature;
+  } catch (signFallbackError) {
+    throw new Error(
+      `wallet sendTransaction failed: ${toErrorMessage(sendError)} | signTransaction fallback failed: ${toErrorMessage(signFallbackError)}`,
+    );
+  }
 }
 
 function estimatePriceBps(totalShares: bigint): number {
@@ -105,6 +203,20 @@ async function resolveIdl(idl?: Idl): Promise<Idl | null> {
 
   cachedIdl = getBundledHackOddsIdl();
   return cachedIdl;
+}
+
+function resolveInitializeOutcomesLayout(idl: Idl | null): "modern" | "legacy" {
+  if (initializeOutcomesLayoutHint) {
+    return initializeOutcomesLayoutHint;
+  }
+
+  const instruction = idl?.instructions?.find(
+    (entry) => entry.name === "initialize_outcomes" || entry.name === "initializeOutcomes",
+  );
+  const accounts = instruction?.accounts ?? [];
+  const hasConfig = accounts.some((account) => account.name === "config");
+  initializeOutcomesLayoutHint = hasConfig ? "legacy" : "modern";
+  return initializeOutcomesLayoutHint;
 }
 
 type ConnectedWalletSigner = WalletSigner & { publicKey: PublicKey };
@@ -266,14 +378,25 @@ export async function initializeMarket(input: InitializeMarketInput, wallet: Wal
 
   const existingConfig = await connection.getAccountInfo(configPda);
   if (!existingConfig) {
-    await program.methods
-      .initializeConfig()
-      .accounts({
-        authority: signer.publicKey,
-        config: configPda,
-        systemProgram: SystemProgram.programId,
-      })
-      .rpc();
+    try {
+      await program.methods
+        .initializeConfig()
+        .accounts({
+          authority: signer.publicKey,
+          config: configPda,
+          systemProgram: SystemProgram.programId,
+        })
+        .rpc();
+    } catch (error) {
+      // Config is not required for initialize_market. If this PDA already hosts
+      // legacy data from an older deployment, continue with market creation.
+      if (
+        !isConfigDiscriminatorMismatch(error) &&
+        !isAlreadyProcessedTransactionError(error)
+      ) {
+        throw error;
+      }
+    }
   }
 
   const signature = await program.methods
@@ -302,27 +425,35 @@ export async function initializeMarket(input: InitializeMarketInput, wallet: Wal
 
 export async function initializeOutcomes(input: InitializeOutcomesInput, wallet: WalletSigner, idl?: Idl): Promise<string> {
   const signer = requireWallet(wallet);
-  const { program } = await getProgramForWrite(signer, idl);
+  const { connection, program } = await getProgramForWrite(signer, idl);
+  const resolvedIdl = await resolveIdl(idl);
+  const layout = resolveInitializeOutcomesLayout(resolvedIdl);
 
   const [marketPda] = await deriveMarketPda(input.marketSlug);
   const [configPda] = deriveConfigPda();
   const [outcomePda] = deriveOutcomePda(marketPda, input.outcomeIndex);
 
-  const signature = await program.methods
+  const baseAccounts = {
+    authority: signer.publicKey,
+    market: marketPda,
+    outcome: outcomePda,
+    systemProgram: SystemProgram.programId,
+  } as const;
+
+  const instruction = await program.methods
     .initializeOutcomes({
       outcomeIndex: input.outcomeIndex,
       label: input.label,
     })
-    .accounts({
-      authority: signer.publicKey,
-      config: configPda,
-      market: marketPda,
-      outcome: outcomePda,
-      systemProgram: SystemProgram.programId,
-    })
-    .rpc();
+    .accounts(
+      layout === "legacy"
+        ? { ...baseAccounts, config: configPda }
+        : baseAccounts,
+    )
+    .instruction();
 
-  return signature;
+  const tx = new Transaction().add(instruction);
+  return sendWalletSignedTransaction(connection, signer, tx);
 }
 
 export async function buyShares(input: BuySharesInput, wallet: WalletSigner, idl?: Idl): Promise<string> {

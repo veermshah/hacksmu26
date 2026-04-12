@@ -480,13 +480,6 @@ pub struct InitializeOutcomes<'info> {
     pub authority: Signer<'info>,
 
     #[account(
-        seeds = [CONFIG_SEED],
-        bump = config.bump,
-        constraint = config.admin == authority.key() @ HackOddsError::Unauthorized
-    )]
-    pub config: Account<'info, Config>,
-
-    #[account(
         mut,
         has_one = authority,
         seeds = [MARKET_SEED, market.market_slug_hash.as_ref()],

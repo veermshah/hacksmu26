@@ -10,6 +10,35 @@ import {
 const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
 const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 const MAX_INPUT_LENGTH = 600;
+const GEMINI_RESPONSE_SCHEMA = {
+    type: "OBJECT",
+    required: [
+        "title",
+        "description",
+        "market_type",
+        "outcomes",
+        "close_time",
+        "resolution_source",
+        "resolution_rules",
+        "suggested_resolver",
+        "ai_reasoning",
+        "quality",
+        "quality_warnings",
+    ],
+    properties: {
+        title: { type: "STRING" },
+        description: { type: "STRING" },
+        market_type: { type: "STRING", enum: ["binary", "multi"] },
+        outcomes: { type: "ARRAY", items: { type: "STRING" } },
+        close_time: { type: "STRING" },
+        resolution_source: { type: "STRING" },
+        resolution_rules: { type: "STRING" },
+        suggested_resolver: { type: "STRING" },
+        ai_reasoning: { type: "STRING" },
+        quality: { type: "STRING", enum: ["good", "warn", "reject"] },
+        quality_warnings: { type: "ARRAY", items: { type: "STRING" } },
+    },
+} as const;
 
 function buildPrompt(userInput: string, nowIso: string): string {
     return `You are HackOdds Draft, an assistant that turns rough hackathon market ideas into fair, objective prediction market drafts.
@@ -78,6 +107,56 @@ function extractJsonPayload(text: string): string {
     return cleaned;
 }
 
+function collectCandidateText(responseJson: unknown): string {
+    const candidates = (responseJson as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> })?.candidates;
+    if (!Array.isArray(candidates) || candidates.length === 0) {
+        return "";
+    }
+
+    const texts = candidates
+        .flatMap((candidate) => candidate?.content?.parts ?? [])
+        .map((part) => (typeof part?.text === "string" ? part.text : ""))
+        .filter(Boolean);
+
+    return texts.join("\n").trim();
+}
+
+function tryParsePayload(text: string): unknown {
+    const fencedMatch = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+    const candidate = extractJsonPayload(fencedMatch?.[1] ?? text);
+    const attempts = [
+        candidate,
+        candidate
+            .replace(/[\u201C\u201D]/g, '"')
+            .replace(/[\u2018\u2019]/g, "'")
+            .replace(/\u00A0/g, " ")
+            .replace(/,\s*([}\]])/g, "$1"),
+    ];
+
+    let lastError: unknown = null;
+    for (const attempt of attempts) {
+        try {
+            return JSON.parse(attempt);
+        } catch (error) {
+            lastError = error;
+        }
+    }
+
+    // Some model variants return a quoted JSON string; parse twice in that case.
+    try {
+        const once = JSON.parse(candidate);
+        if (typeof once === "string") {
+            return JSON.parse(once);
+        }
+    } catch (error) {
+        lastError = error;
+    }
+
+    throw lastError instanceof Error
+        ? lastError
+        : new Error("Invalid Gemini payload.");
+}
+
 export async function generateMarketDraft(
     userInput: string,
 ): Promise<GenerateMarketDraftResult> {
@@ -112,6 +191,7 @@ export async function generateMarketDraft(
                 contents: [{ parts: [{ text: prompt }] }],
                 generationConfig: {
                     responseMimeType: "application/json",
+                    responseSchema: GEMINI_RESPONSE_SCHEMA,
                     temperature: 0.2,
                     maxOutputTokens: 1024,
                 },
@@ -129,7 +209,7 @@ export async function generateMarketDraft(
         }
 
         const json = await response.json();
-        const text: string = json?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+        const text = collectCandidateText(json);
         if (!text) {
             const fallback = buildFallbackDraft(
                 trimmedInput,
@@ -144,7 +224,7 @@ export async function generateMarketDraft(
         }
 
         try {
-            const parsed = JSON.parse(extractJsonPayload(text));
+            const parsed = tryParsePayload(text);
             const draft = coerceMarketDraft(parsed);
             return {
                 draft,

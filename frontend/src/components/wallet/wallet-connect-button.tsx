@@ -30,8 +30,8 @@ export function WalletConnectButton() {
 
         syncedWalletRef.current = nextWallet;
 
-        // Keep wallet identity cookie in sync without triggering token mint side effects.
-        void fetch("/api/mock-login", {
+        // Keep wallet identity cookie in sync for server-rendered user lookups.
+        void fetch("/api/wallet-session", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ walletAddress: nextWallet }),

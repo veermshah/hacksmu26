@@ -1,4 +1,10 @@
-import type { Commitment, Connection, PublicKey, Transaction } from "@solana/web3.js";
+import type {
+  Commitment,
+  Connection,
+  PublicKey,
+  SendOptions,
+  Transaction,
+} from "@solana/web3.js";
 
 export type HackOddsNetwork = "devnet";
 
@@ -9,7 +15,7 @@ export interface WalletSigner {
   connected: boolean;
   signTransaction?: (tx: Transaction) => Promise<Transaction>;
   signAllTransactions?: (txs: Transaction[]) => Promise<Transaction[]>;
-  sendTransaction: (tx: Transaction, connection: Connection) => Promise<string>;
+  sendTransaction?: (tx: Transaction, connection: Connection, options?: SendOptions) => Promise<string>;
 }
 
 export interface OutcomeView {

@@ -105,8 +105,17 @@ export function useMarket(idl?: Idl) {
         throw new Error(writeBlockerMessage);
       }
 
-      setError(null);
-      return action();
+      try {
+        setError(null);
+        return await action();
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "On-chain transaction failed.";
+        setError(message);
+        throw error;
+      }
     },
     [walletConnected, canWriteToChain, writeBlockerMessage],
   );

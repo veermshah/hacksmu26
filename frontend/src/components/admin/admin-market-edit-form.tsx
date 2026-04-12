@@ -18,6 +18,9 @@ export function AdminMarketEditForm({ market }: { market: Market }) {
         });
     };
 
+    const editableStatuses = ["draft", "pending_attestation", "upcoming"] as const;
+    const canEdit = editableStatuses.includes(market.status);
+
     return (
         <form
             action={onSubmit}
@@ -54,13 +57,13 @@ export function AdminMarketEditForm({ market }: { market: Market }) {
             </div>
             <Button
                 type="submit"
-                disabled={isPending || market.status !== "upcoming"}
+                disabled={isPending || !canEdit}
             >
                 {isPending ? "Saving..." : "Save Market"}
             </Button>
-            {market.status !== "upcoming" ? (
+            {!canEdit ? (
                 <p className="text-xs text-amber-300">
-                    Only upcoming markets can be edited.
+                    Only draft or pre-live markets can be edited.
                 </p>
             ) : null}
             {message ? (

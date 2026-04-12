@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { mockUsers } from "@/lib/mock-data";
 import { AppUser } from "@/types/domain";
 import { createServerSupabaseClient } from "@/supabase/server";
+import { ensureWalletUser } from "@/services/wallet-user.service";
 
 const MOCK_WALLET_COOKIE = "hackodds_wallet";
 
@@ -26,6 +27,15 @@ export async function getCurrentUser(): Promise<AppUser> {
         .single();
 
     if (!data) {
+        try {
+            const ensured = await ensureWalletUser(walletAddress);
+            if (ensured) {
+                return ensured;
+            }
+        } catch {
+            // Fall back cleanly when wallet auto-provisioning is unavailable.
+        }
+
         const fallback =
             mockUsers.find((u) => u.wallet_address === walletAddress) ??
             mockUsers[1];

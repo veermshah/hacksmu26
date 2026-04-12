@@ -10,6 +10,7 @@ import {
     mockTrades,
 } from "@/lib/mock-data";
 import { updatePricesAfterTrade } from "@/lib/odds";
+import { validateTradePermission, withDerivedMarketStatus } from "@/lib/market-status";
 
 const tradeInputSchema = z.object({
     userId: z.string().min(1),
@@ -29,14 +30,13 @@ export async function placeTrade(input: PlaceTradeInput) {
         const market = mockMarkets.find(
             (item) => item.id === validated.marketId,
         );
-        if (!market || market.status !== "active") {
-            return { ok: false, message: "Market is not active for trading." };
+        if (!market) {
+            return { ok: false, message: "Market not found." };
         }
-        if (market.resolved_by === validated.userId) {
-            return {
-                ok: false,
-                message: "Resolver cannot trade on this market.",
-            };
+        const normalizedMarket = withDerivedMarketStatus(market);
+        const tradeGuard = validateTradePermission(normalizedMarket, validated.userId);
+        if (tradeGuard) {
+            return { ok: false, message: tradeGuard };
         }
 
         const outcome = mockOutcomes.find((o) => o.id === validated.outcomeId);
@@ -143,12 +143,17 @@ export async function placeTrade(input: PlaceTradeInput) {
         .eq("id", validated.marketId)
         .single();
 
-    if (!market || market.status !== "active") {
-        return { ok: false, message: "Market is not active for trading." };
+    if (!market) {
+        return { ok: false, message: "Market not found." };
     }
 
-    if (market.resolved_by && market.resolved_by === validated.userId) {
-        return { ok: false, message: "Resolver cannot trade on this market." };
+    const normalizedMarket = withDerivedMarketStatus(market as typeof market);
+    const tradeGuard = validateTradePermission(
+        normalizedMarket,
+        validated.userId,
+    );
+    if (tradeGuard) {
+        return { ok: false, message: tradeGuard };
     }
 
     const price = Number(outcome.current_price);

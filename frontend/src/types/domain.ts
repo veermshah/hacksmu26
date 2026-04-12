@@ -1,5 +1,12 @@
 export type UserRole = "user" | "admin";
-export type MarketStatus = "upcoming" | "active" | "closed" | "resolved";
+export type MarketStatus =
+    | "draft"
+    | "pending_attestation"
+    | "upcoming"
+    | "active"
+    | "closed"
+    | "resolved"
+    | "cancelled";
 export type MarketType = "binary" | "multi";
 export type TradeSide = "buy";
 
@@ -32,6 +39,11 @@ export interface Market {
     close_time: string;
     resolved_at: string | null;
     created_by: string;
+    resolver_user_id: string | null;
+    creator_attestation_accepted: boolean;
+    resolver_attestation_accepted: boolean;
+    creator_attested_at: string | null;
+    resolver_attested_at: string | null;
     resolved_by: string | null;
     dispute_window_minutes: number;
     onchain_market_id: string | null;

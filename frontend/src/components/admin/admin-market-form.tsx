@@ -2,8 +2,12 @@
 
 import { useState, useTransition } from "react";
 import { Sparkles, ShieldAlert, ShieldCheck, WandSparkles } from "lucide-react";
-import { createMarketAction } from "@/actions/admin-actions";
+import {
+    attachOnchainMarketAction,
+    createMarketAction,
+} from "@/actions/admin-actions";
 import { generateMarketDraft } from "@/actions/gemini-actions";
+import { FAIRNESS_ATTESTATION_TEXT } from "@/components/admin/fairness-attestation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardTitle } from "@/components/ui/card";
@@ -20,6 +24,11 @@ import type {
     MarketDraftQuality,
     MarketDraftValidationIssue,
 } from "@/types/ai-market";
+import type { AppUser } from "@/types/domain";
+import { useHackOddsIdl } from "../../../hooks/useHackOddsIdl";
+import { useMarket } from "../../../hooks/useMarket";
+import { deriveMarketPda } from "../../../lib/solana/pdas";
+import { fetchMarketDetailsFromChain } from "../../../lib/solana/program";
 
 type CreateMode = "ai" | "manual";
 
@@ -51,6 +60,11 @@ const EMPTY_DRAFT: EditableDraft = {
     quality_warnings: [],
 };
 
+function isDuplicateTransactionError(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error);
+    return message.toLowerCase().includes("already been processed");
+}
+
 function toEditableDraft(draft: MarketDraft): EditableDraft {
     return {
         title: draft.title,
@@ -68,14 +82,19 @@ function toEditableDraft(draft: MarketDraft): EditableDraft {
 }
 
 function toMarketDraft(form: EditableDraft): MarketDraft {
+    const outcomes =
+        form.market_type === "binary"
+            ? ["Yes", "No"]
+            : form.outcomesText
+                  .split(",")
+                  .map((item) => item.trim())
+                  .filter(Boolean);
+
     return {
         title: form.title.trim(),
         description: form.description.trim(),
         market_type: form.market_type,
-        outcomes: form.outcomesText
-            .split(",")
-            .map((item) => item.trim())
-            .filter(Boolean),
+        outcomes,
         close_time: fromDatetimeLocalValue(form.close_time),
         resolution_source: form.resolution_source.trim(),
         resolution_rules: form.resolution_rules.trim(),
@@ -136,15 +155,32 @@ function IssueList({
     );
 }
 
-export function AdminMarketForm() {
+export function AdminMarketForm({
+    users,
+    currentUserId,
+}: {
+    users: AppUser[];
+    currentUserId: string;
+}) {
     const [mode, setMode] = useState<CreateMode>("ai");
     const [aiPrompt, setAiPrompt] = useState("");
     const [draft, setDraft] = useState<EditableDraft>(EMPTY_DRAFT);
     const [message, setMessage] = useState<string | null>(null);
     const [statusMessage, setStatusMessage] = useState<string | null>(null);
+    const [onchainMessage, setOnchainMessage] = useState<string | null>(null);
     const [usedFallback, setUsedFallback] = useState(false);
+    const [resolverUserId, setResolverUserId] = useState("");
+    const [creatorAttested, setCreatorAttested] = useState(false);
     const [isGenerating, startGenerate] = useTransition();
     const [isSaving, startSave] = useTransition();
+    const { idl } = useHackOddsIdl();
+    const {
+        initializeMarket,
+        initializeOutcomes,
+        walletConnected,
+        canWriteToChain,
+        error: onchainError,
+    } = useMarket(idl);
 
     const review = validateMarketDraft(toMarketDraft(draft));
 
@@ -184,6 +220,7 @@ export function AdminMarketForm() {
 
     const handleSubmit = () => {
         setMessage(null);
+        setOnchainMessage(null);
 
         startSave(async () => {
             const payload = toMarketDraft(draft);
@@ -199,9 +236,92 @@ export function AdminMarketForm() {
             formData.set("aiReasoning", payload.ai_reasoning);
             formData.set("aiQuality", payload.quality);
             formData.set("aiWarnings", payload.quality_warnings.join("\n"));
+            formData.set("resolverUserId", resolverUserId);
+            formData.set(
+                "creatorAttestationAccepted",
+                creatorAttested ? "true" : "false",
+            );
 
             const result = await createMarketAction(formData);
             setMessage(result.message);
+
+            if (!result.ok || !result.market) {
+                return;
+            }
+
+            if (!walletConnected || !canWriteToChain) {
+                setOnchainMessage(
+                    "Market was created in the database, but the connected wallet could not initialize the on-chain market yet.",
+                );
+                return;
+            }
+
+            try {
+                const closeTimeSeconds = Math.floor(
+                    new Date(result.market.closeTime).getTime() / 1000,
+                );
+
+                try {
+                    await initializeMarket({
+                        marketSlug: result.market.slug,
+                        question: result.market.title,
+                        marketType: result.market.marketType,
+                        closeTime: closeTimeSeconds,
+                        outcomeCount: result.market.outcomes.length,
+                    });
+                } catch (error) {
+                    if (!isDuplicateTransactionError(error)) {
+                        throw error;
+                    }
+
+                    const existingMarket = await fetchMarketDetailsFromChain(
+                        result.market.slug,
+                        idl,
+                    );
+
+                    if (!existingMarket?.market) {
+                        throw error;
+                    }
+                }
+
+                for (const [index, label] of result.market.outcomes.entries()) {
+                    try {
+                        await initializeOutcomes({
+                            marketSlug: result.market.slug,
+                            outcomeIndex: index,
+                            label,
+                        });
+                    } catch (error) {
+                        const message =
+                            error instanceof Error ? error.message : String(error);
+
+                        if (
+                            !isDuplicateTransactionError(error) &&
+                            !message.toLowerCase().includes("already in use")
+                        ) {
+                            throw error;
+                        }
+                    }
+                }
+
+                const [marketPda] = await deriveMarketPda(result.market.slug);
+                const linked = await attachOnchainMarketAction({
+                    marketId: result.market.id,
+                    onchainMarketId: marketPda.toBase58(),
+                });
+
+                setOnchainMessage(
+                    linked.ok
+                        ? "On-chain market initialized and linked successfully."
+                        : linked.message,
+                );
+            } catch (error) {
+                setOnchainMessage(
+                    error instanceof Error
+                        ? `Market saved, but on-chain initialization failed: ${error.message}`
+                        : "Market saved, but on-chain initialization failed.",
+                );
+            }
         });
     };
 
@@ -353,12 +473,15 @@ export function AdminMarketForm() {
                             <Select
                                 id="marketType"
                                 value={draft.market_type}
-                                onChange={(event) =>
-                                    updateDraft(
-                                        "market_type",
-                                        event.target.value as "binary" | "multi",
-                                    )
-                                }
+                                onChange={(event) => {
+                                    const nextType = event.target.value as
+                                        | "binary"
+                                        | "multi";
+                                    updateDraft("market_type", nextType);
+                                    if (nextType === "binary") {
+                                        updateDraft("outcomesText", "Yes, No");
+                                    }
+                                }}
                             >
                                 <option value="binary">Binary (Yes / No)</option>
                                 <option value="multi">Multi-outcome</option>
@@ -387,6 +510,35 @@ export function AdminMarketForm() {
                     <div>
                         <label
                             className="mb-1 block text-xs text-slate-400"
+                            htmlFor="resolverUserId"
+                        >
+                            Assigned resolver
+                        </label>
+                        <Select
+                            id="resolverUserId"
+                            value={resolverUserId}
+                            onChange={(event) =>
+                                setResolverUserId(event.target.value)
+                            }
+                            required
+                        >
+                            <option value="">Select a resolver</option>
+                            {users
+                                .filter((user) => user.id !== currentUserId)
+                                .map((user) => (
+                                    <option key={user.id} value={user.id}>
+                                        {user.username}
+                                    </option>
+                                ))}
+                        </Select>
+                        <p className="mt-1 text-xs text-slate-500">
+                            The creator cannot be the resolver. The market will not go live until both parties attest.
+                        </p>
+                    </div>
+
+                    <div>
+                        <label
+                            className="mb-1 block text-xs text-slate-400"
                             htmlFor="outcomes"
                         >
                             Outcomes
@@ -397,11 +549,18 @@ export function AdminMarketForm() {
                             onChange={(event) =>
                                 updateDraft("outcomesText", event.target.value)
                             }
-                            placeholder="Yes, No"
+                            placeholder={
+                                draft.market_type === "binary"
+                                    ? "Yes, No"
+                                    : "Choice A, Choice B, Choice C"
+                            }
+                            disabled={draft.market_type === "binary"}
                             required
                         />
                         <p className="mt-1 text-xs text-slate-500">
-                            Separate outcomes with commas.
+                            {draft.market_type === "binary"
+                                ? "Binary markets always use Yes and No."
+                                : "Separate outcomes with commas."}
                         </p>
                     </div>
 
@@ -468,16 +627,49 @@ export function AdminMarketForm() {
                         </p>
                     </div>
 
+                    <div className="rounded-2xl border border-cyan-500/20 bg-cyan-500/10 p-4">
+                        <p className="text-sm font-semibold text-cyan-100">
+                            Creator fairness attestation
+                        </p>
+                        <p className="mt-2 text-sm leading-6 text-slate-200">
+                            {FAIRNESS_ATTESTATION_TEXT}
+                        </p>
+                        <label className="mt-4 flex items-start gap-3 text-sm text-slate-200">
+                            <input
+                                type="checkbox"
+                                checked={creatorAttested}
+                                onChange={(event) =>
+                                    setCreatorAttested(event.target.checked)
+                                }
+                                className="mt-1 h-4 w-4 rounded border-slate-600 bg-slate-950 text-cyan-400"
+                            />
+                            <span>
+                                I understand that I cannot resolve this market myself, and that it will remain pending until the assigned resolver also accepts.
+                            </span>
+                        </label>
+                    </div>
+
                     <Button
                         type="button"
                         className="w-full"
-                        disabled={isSaving || !review.canSave}
+                        disabled={
+                            isSaving ||
+                            !review.canSave ||
+                            !resolverUserId ||
+                            !creatorAttested
+                        }
                         onClick={handleSubmit}
                     >
                         {isSaving ? "Saving..." : "Create market"}
                     </Button>
                     {message ? (
                         <p className="text-sm text-slate-300">{message}</p>
+                    ) : null}
+                    {onchainMessage ? (
+                        <p className="text-sm text-cyan-200">{onchainMessage}</p>
+                    ) : null}
+                    {onchainError && !onchainMessage ? (
+                        <p className="text-sm text-amber-200">{onchainError}</p>
                     ) : null}
                 </div>
 

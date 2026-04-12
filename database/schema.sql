@@ -1,7 +1,7 @@
 create extension if not exists "pgcrypto";
 
 create type user_role as enum ('user', 'admin');
-create type market_status as enum ('upcoming', 'active', 'closed', 'resolved');
+create type market_status as enum ('draft', 'pending_attestation', 'upcoming', 'active', 'closed', 'resolved', 'cancelled');
 create type market_type as enum ('binary', 'multi');
 create type trade_side as enum ('buy');
 
@@ -30,15 +30,22 @@ create table if not exists markets (
   market_type market_type not null,
   resolution_source text not null,
   resolution_rules text not null,
-  status market_status not null default 'upcoming',
+  status market_status not null default 'draft',
   close_time timestamptz not null,
   resolved_at timestamptz,
   created_by uuid not null references users(id),
+  resolver_user_id uuid references users(id),
+  creator_attestation_accepted boolean not null default false,
+  resolver_attestation_accepted boolean not null default false,
+  creator_attested_at timestamptz,
+  resolver_attested_at timestamptz,
   resolved_by uuid references users(id),
   dispute_window_minutes integer not null default 30,
   onchain_market_id text,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  constraint markets_creator_resolver_distinct
+    check (resolver_user_id is null or resolver_user_id <> created_by)
 );
 
 create table if not exists market_outcomes (
@@ -50,7 +57,8 @@ create table if not exists market_outcomes (
   volume numeric(14, 2) not null default 0,
   is_winner boolean,
   created_at timestamptz not null default now(),
-  unique (market_id, symbol)
+  unique (market_id, symbol),
+  unique (market_id, id)
 );
 
 create table if not exists trades (
@@ -86,7 +94,10 @@ create table if not exists market_resolutions (
   winning_outcome_id uuid references market_outcomes(id),
   resolution_notes text not null,
   resolution_source_url text not null,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  constraint market_resolutions_outcome_belongs_to_market
+    foreign key (market_id, winning_outcome_id)
+    references market_outcomes(market_id, id)
 );
 
 create table if not exists activity_events (
@@ -100,6 +111,8 @@ create table if not exists activity_events (
 
 create index if not exists idx_markets_status on markets(status);
 create index if not exists idx_markets_close_time on markets(close_time);
+create index if not exists idx_markets_resolver_status on markets(resolver_user_id, status);
+create index if not exists idx_markets_creator_status on markets(created_by, status);
 create index if not exists idx_trades_market_id on trades(market_id);
 create index if not exists idx_trades_user_id on trades(user_id);
 create index if not exists idx_activity_created_at on activity_events(created_at desc);

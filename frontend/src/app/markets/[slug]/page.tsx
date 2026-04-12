@@ -1,11 +1,18 @@
 import { notFound } from "next/navigation";
 import { Card, CardDescription, CardTitle } from "@/components/ui/card";
-import { TradeForm } from "@/components/market/trade-form";
+import { FairnessAttestation } from "@/components/admin/fairness-attestation";
+import { ResolutionForm } from "@/components/admin/resolution-form";
+import { StatusBadge } from "@/components/market/status-badge";
 import { PriceBadge } from "@/components/market/price-badge";
 import { MarketActivityFeed } from "@/components/market/market-activity-feed";
 import { ExplorerLink } from "@/components/ui/explorer-link";
 import { getCurrentUser } from "@/services/auth.service";
-import { getActivity, getMarketBySlug } from "@/services/markets.service";
+import {
+    getActivity,
+    getMarketBySlug,
+    getMarketResolution,
+    getUsers,
+} from "@/services/markets.service";
 import { formatDateTime } from "@/lib/format";
 import { OnchainMarketPanel } from "@/components/market/onchain-market-panel";
 import { impliedOddsFromState, toRoundedPercentages } from "@/lib/odds";
@@ -16,10 +23,11 @@ export default async function MarketDetailPage({
     params: Promise<{ slug: string }>;
 }) {
     const { slug } = await params;
-    const [user, marketData, activity] = await Promise.all([
+    const [user, marketData, activity, users] = await Promise.all([
         getCurrentUser(),
         getMarketBySlug(slug),
         getActivity(),
+        getUsers(),
     ]);
 
     const { market, outcomes, trades } = marketData;
@@ -27,6 +35,16 @@ export default async function MarketDetailPage({
     if (!market) {
         notFound();
     }
+
+    const resolution = await getMarketResolution(market.id);
+    const userMap = new Map(users.map((entry) => [entry.id, entry.username]));
+    const creatorName = userMap.get(market.created_by) ?? "Unknown user";
+    const resolverName = market.resolver_user_id
+        ? userMap.get(market.resolver_user_id) ?? "Unknown user"
+        : "Unassigned";
+    const winningOutcome = resolution?.winning_outcome_id
+        ? outcomes.find((outcome) => outcome.id === resolution.winning_outcome_id)
+        : null;
 
     // Normalize displayed probabilities so they always sum to 100%.
     const normalizedPcts = toRoundedPercentages(impliedOddsFromState(outcomes));
@@ -46,6 +64,7 @@ export default async function MarketDetailPage({
                                 {market.description}
                             </CardDescription>
                         </div>
+                        <StatusBadge status={market.status} />
                         <ExplorerLink
                             type="account"
                             value={market.onchain_market_id}
@@ -67,7 +86,47 @@ export default async function MarketDetailPage({
                             value={market.resolution_rules}
                         />
                         <Meta label="Current status" value={market.status} />
+                        <Meta label="Creator" value={creatorName} />
+                        <Meta label="Assigned resolver" value={resolverName} />
+                        <Meta
+                            label="Creator attested"
+                            value={market.creator_attestation_accepted ? "Yes" : "No"}
+                        />
+                        <Meta
+                            label="Resolver attested"
+                            value={market.resolver_attestation_accepted ? "Yes" : "No"}
+                        />
+                        {winningOutcome ? (
+                            <Meta
+                                label="Winning outcome"
+                                value={winningOutcome.label}
+                            />
+                        ) : null}
                     </div>
+
+                    {market.status === "pending_attestation" ? (
+                        <div className="mt-4 rounded-xl border border-amber-500/20 bg-amber-500/10 p-3 text-sm text-amber-100">
+                            This market is waiting on fairness attestations before it can go live.
+                        </div>
+                    ) : null}
+
+                    {market.status === "closed" ? (
+                        <div className="mt-4 rounded-xl border border-sky-500/20 bg-sky-500/10 p-3 text-sm text-sky-100">
+                            Trading has ended. This market is awaiting explicit resolver submission.
+                        </div>
+                    ) : null}
+
+                    {resolution ? (
+                        <div className="mt-4 rounded-xl border border-violet-500/20 bg-violet-500/10 p-4 text-sm text-violet-100">
+                            <p className="font-semibold">Resolution record</p>
+                            <p className="mt-2">
+                                Notes: {resolution.resolution_notes}
+                            </p>
+                            <p className="mt-1">
+                                Source URL: {resolution.resolution_source_url || "Not provided"}
+                            </p>
+                        </div>
+                    ) : null}
 
                     <div className="mt-5 grid gap-3 sm:grid-cols-2">
                         {outcomes.map((outcome, idx) => (
@@ -92,11 +151,6 @@ export default async function MarketDetailPage({
                     <p className="mt-2 text-xs text-slate-500">
                         Displayed odds are normalized from market state and always sum to 100%.
                     </p>
-                </Card>
-
-                <Card>
-                    <CardTitle>Market Activity Chart (Placeholder)</CardTitle>
-                    <div className="mt-4 h-48 rounded-xl border border-dashed border-slate-700 bg-slate-950/60" />
                 </Card>
 
                 <Card>
@@ -130,11 +184,28 @@ export default async function MarketDetailPage({
 
             <div>
                 <div className="space-y-6">
-                    <TradeForm
-                        userId={user.id}
-                        marketId={market.id}
-                        outcomes={outcomes}
-                    />
+                    {user.id === market.created_by &&
+                    !market.creator_attestation_accepted ? (
+                        <FairnessAttestation
+                            marketId={market.id}
+                            role="creator"
+                            accepted={false}
+                            helperText="You cannot resolve your own market. Once both parties attest, the market can go live."
+                        />
+                    ) : null}
+                    {user.id === market.resolver_user_id &&
+                    !market.resolver_attestation_accepted ? (
+                        <FairnessAttestation
+                            marketId={market.id}
+                            role="resolver"
+                            accepted={false}
+                            helperText="As the assigned resolver, you also cannot trade on this market."
+                        />
+                    ) : null}
+                    {user.id === market.resolver_user_id &&
+                    market.status === "closed" ? (
+                        <ResolutionForm marketId={market.id} outcomes={outcomes} />
+                    ) : null}
                     <OnchainMarketPanel slug={slug} />
                 </div>
             </div>

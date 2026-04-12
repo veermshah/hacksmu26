@@ -33,8 +33,10 @@ export default function AboutPage() {
                     </Step>
                     <Step n={3} title="SHC is your devnet token">
                         SolHackCoin (SHC) is a SPL token minted on devnet
-                        exclusively for this app. It has no monetary value and
-                        cannot be bridged or transferred off-platform.
+                        exclusively for this app. New wallets automatically get
+                        a 5 SHC starter balance the first time they connect. It
+                        has no monetary value and cannot be bridged or
+                        transferred off-platform.
                     </Step>
                     <Step n={4} title="Verify anything on Solana Explorer">
                         Every transaction signature shown in the app links

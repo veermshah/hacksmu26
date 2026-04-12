@@ -10,8 +10,7 @@ export function LeaderboardTable({ rows }: { rows: LeaderboardRow[] }) {
                 <TableHead>
                     <Tr>
                         <Th>#</Th>
-                        <Th>User</Th>
-                        <Th>Wallet</Th>
+                        <Th>User / Wallet</Th>
                         <Th>Total Returns</Th>
                         <Th>Markets</Th>
                     </Tr>
@@ -20,8 +19,15 @@ export function LeaderboardTable({ rows }: { rows: LeaderboardRow[] }) {
                     {rows.map((row, index) => (
                         <Tr key={row.user_id}>
                             <Td>{index + 1}</Td>
-                            <Td className="font-medium">{row.username}</Td>
-                            <Td>{shortWallet(row.wallet_address)}</Td>
+                            <Td>
+                                <div className="flex items-center gap-2">
+                                    <span className="font-medium">
+                                        {row.username}
+                                    </span>
+                                    <span className="text-slate-500">|</span>
+                                    <span>{shortWallet(row.wallet_address)}</span>
+                                </div>
+                            </Td>
                             <Td>{formatCredits(row.total_returns)}</Td>
                             <Td>{row.markets_participated}</Td>
                         </Tr>

@@ -1,20 +1,22 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import { MarketOutcome } from "@/types/domain";
+import { Market, MarketOutcome } from "@/types/domain";
 import { OutcomeSelector } from "@/components/market/outcome-selector";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { placeTradeAction } from "@/actions/trade-actions";
 import { formatCredits } from "@/lib/format";
+import { validateTradePermission } from "@/lib/market-status";
 
 interface TradeFormProps {
     userId: string;
+    market: Market;
     marketId: string;
     outcomes: MarketOutcome[];
 }
 
-export function TradeForm({ userId, marketId, outcomes }: TradeFormProps) {
+export function TradeForm({ userId, market, marketId, outcomes }: TradeFormProps) {
     const [selectedOutcomeId, setSelectedOutcomeId] = useState(
         outcomes[0]?.id ?? "",
     );
@@ -30,8 +32,13 @@ export function TradeForm({ userId, marketId, outcomes }: TradeFormProps) {
     const estimatedCost =
         Number(quantity || 0) * (selectedOutcome?.current_price ?? 0);
     const estimatedPayout = Number(quantity || 0);
+    const tradeGuard = validateTradePermission(market, userId);
 
     const handleSubmit = () => {
+        if (tradeGuard) {
+            setMessage(tradeGuard);
+            return;
+        }
         startTransition(async () => {
             const formData = new FormData();
             formData.append("userId", userId);
@@ -84,10 +91,13 @@ export function TradeForm({ userId, marketId, outcomes }: TradeFormProps) {
             <Button
                 className="w-full"
                 onClick={handleSubmit}
-                disabled={isPending || !selectedOutcomeId}
+                disabled={isPending || !selectedOutcomeId || Boolean(tradeGuard)}
             >
                 {isPending ? "Submitting..." : "Place Trade"}
             </Button>
+            {tradeGuard ? (
+                <p className="text-sm text-amber-300">{tradeGuard}</p>
+            ) : null}
             {message ? (
                 <p className="text-sm text-slate-300">{message}</p>
             ) : null}

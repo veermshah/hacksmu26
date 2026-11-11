@@ -1,72 +1,97 @@
-# Hack Odds — Solana Prediction Markets
+# Hack Odds
 
-This repository contains a full-stack prediction market project built for HackSMU26. It combines an on-chain program written with Anchor/Rust, indexer and backend scripts, and a Next.js frontend to create markets, place bets, and view leaderboards.
+A free-to-play prediction market for hackathons, built on Solana. Players bet in-app credits on questions like "Will total submissions exceed 120?" or "Which track gets the most submissions?". Trades, positions and payouts settle on-chain on devnet.
 
-Key highlights
-- On-chain program: contracts/programs/hack_odds — Anchor + Rust smart contract for market logic and settlement.
-- Frontend: frontend — Next.js + TypeScript UI that interacts with the Anchor program and wallet providers.
-- Tooling & scripts: scripts and services/indexer for local setup, seeding, minting, and data sync.
-- Tests: tests includes program/integration tests exercising core market flows.
+Built solo at HackSMU 2026.
 
-Why this is recruiter-friendly
-- Demonstrates full-stack blockchain engineering across Rust/Anchor and TypeScript/React.
-- Shows real-world concerns: program design, IDLs, client wrappers, and indexing/syncing.
-- Contains scripts and documentation to run and test locally.
+**Live:** https://hackodds.vercel.app
+**Program (devnet):** [`5L1zpnbgDyqcWeqKXp3cBmxhZ3kkX9GmsuZuajSxwme5`](https://explorer.solana.com/address/5L1zpnbgDyqcWeqKXp3cBmxhZ3kkX9GmsuZuajSxwme5?cluster=devnet)
 
-Tech stack
-- Solana, Anchor (Rust)
-- TypeScript, Next.js, React
-- Node.js scripts for deployment and data tooling
-- SQLite/Postgres-compatible SQL migrations in database/
+![Hack Odds home page](docs/screenshots/home.png)
 
-Repository layout (high level)
-- contracts/ — Anchor project, program source, migrations, and IDL artifacts.
-- frontend/ — Next.js app and React components.
-- scripts/ — CLI-style scripts for minting, seeding, and local setup.
-- services/indexer/ — data sync logic to populate the application DB.
-- tests/ — integration tests for the on-chain program.
-- database/ — SQL schema and seed files.
+![Markets list with binary and multi-outcome markets](docs/screenshots/markets.png)
 
-Quick start (local development)
-1. Prerequisites: Node.js (>=16), Rust & Cargo, Solana CLI, Anchor.
-2. Start local Solana validator (or use devnet):
+## What it does
 
-```bash
-# start a local validator (example)
-solana-test-validator --reset
+- **Markets.** Binary and multi-outcome markets. Each one has a close time, a resolution source and written rules.
+- **Trading.** Connect a Solana wallet (there's a demo wallet for quick tries) and buy or sell outcome shares with SolHackCoin (SHC), a devnet SPL token. New wallets get a signup grant from a server-side faucet.
+- **Resolution and payouts.** The market authority closes and resolves a market on-chain. Winning positions claim their payout from the market vault. Resolvers can be assigned in the app to look into a market's outcome first.
+- **Portfolio and leaderboard.** Balances, open positions, trade history and program transactions, all linked to Solana Explorer.
+- **AI market drafting.** Describe a market in a sentence. Gemini drafts the title, outcomes, close time and resolution rules against a JSON schema, and the draft is validated before it can be published.
+- **Share by phone call.** An ElevenLabs voice agent can call someone over Twilio to pitch a market, and the call status and transcript are shown in the app.
+- **NFTs.** Mint joke-photo NFTs on devnet, with metadata pinned to IPFS through Pinata.
+
+No real money is involved. Credits can't be bought, transferred between users, or cashed out.
+
+## How it works
+
+```
+Next.js app ──wallet adapter──▶ hack_odds program (Anchor, devnet)
+     │                              │  market / outcome / position PDAs
+     │                              │  SHC vault per market
+     ▼                              ▼
+ Supabase (cache, search,      SPL token: SolHackCoin
+ activity, leaderboard)
 ```
 
-3. Build and deploy the Anchor program locally:
+The program is the source of truth for markets, trades and settlement. Supabase only caches and indexes for search, the activity feed and the leaderboard.
+
+**Instructions:** `initialize_config`, `initialize_market`, `initialize_outcomes`, `buy_shares`, `sell_shares`, `close_market`, `resolve_market`, `claim_payout`.
+
+**Accounts (PDAs):**
+
+| Account | Seeds |
+| --- | --- |
+| Market | `["market", slug_hash]` |
+| Outcome | `["outcome", market, index]` |
+| Position | `["position", user, market, index]` |
+| Vault authority / state | `["vault_auth", market]`, `["vault_state", market]` |
+
+**Pricing.** A deterministic linear curve: a share starts at 0.50 SHC and rises 0.0015 SHC for every 100 outstanding shares of that outcome. Positions track a blended average cost. All arithmetic is checked. The program emits an event for every market action.
+
+## Stack
+
+- **On-chain:** Rust, Anchor 0.30, SPL Token
+- **App:** Next.js 16 (App Router), TypeScript, Tailwind, Solana wallet adapter
+- **Data:** Supabase (Postgres). Schema and seed data are in `database/`
+- **Services:** Gemini (market drafting), ElevenLabs + Twilio (outbound calls), Pinata (IPFS)
+- **Hosting:** Vercel
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `contracts/programs/hack_odds/` | Anchor program |
+| `contracts/tests/` | Anchor integration tests |
+| `contracts/scripts/` | SHC mint setup, faucet, market initialization |
+| `frontend/src/` | Next.js app: pages, components, server actions, services |
+| `frontend/lib/solana/` | Program client, PDA helpers, IDL, token and NFT helpers |
+| `database/` | Supabase schema, migrations and seed data |
+
+## Running it
+
+Prerequisites: Node.js 20+, Rust, the Solana CLI and Anchor 0.30.1.
 
 ```bash
+npm install
+
+# Program (the default cluster is devnet; use localnet with solana-test-validator)
 cd contracts
 anchor build
-anchor deploy --provider.cluster localnet
-```
+anchor deploy
+npm run create:shc && npm run mint:shc   # create and mint the SHC token
 
-4. Install and run the frontend:
-
-```bash
-cd frontend
-npm install
+# App
+cd ../frontend
+cp .env.local.example .env.local         # fill in Supabase, Solana and API keys
 npm run dev
 ```
 
-5. Use the provided scripts in scripts/ to mint tokens, create markets, and seed sample data.
+To set up Supabase, run `database/schema.sql` and then `database/seed.sql` in the SQL editor. The Gemini, ElevenLabs and Pinata keys are optional. Only the features that use them need them.
 
-Tests
-- Run on-chain tests from the workspace root (example):
+Tests:
 
 ```bash
-npm run test
+npm run test --workspace contracts   # anchor test
+npm run test --workspace frontend    # vitest: odds, market drafts, market status
 ```
-
-Notes for maintainers
-- IDL files and compiled program artifacts live under target/idl and target/deploy.
-- Update frontend/lib/anchor/client.ts if program IDs or IDLs change.
-
-Contributing
-- Contributions welcome — open issues or PRs for features, docs, or fixes. If you modify on-chain logic, include/update integration tests and IDLs.
-
-Contact
-- Project created for HackSMU26. For questions or help running locally, open an issue or contact the repo author.

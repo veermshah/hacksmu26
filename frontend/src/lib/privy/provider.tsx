@@ -9,7 +9,15 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
-import { getSolanaRpcUrl } from "../../../lib/solana/connection";
+import { getSolanaRpcUrl, isUsingRpcProxy } from "../../../lib/solana/connection";
+import {
+  browserStorage,
+  createGuestSigner,
+  exportGuestWalletJson,
+  getOrCreateGuestKeypair,
+  isGuestWalletAllowed,
+  loadGuestKeypair,
+} from "../solana/guest-wallet";
 import { buildSiwsMessage } from "../solana/siws";
 import type { TransactionSigner } from "../solana/submit";
 import { PrivyBridge, type PrivyBridgeState } from "./privy-bridge";
@@ -22,10 +30,11 @@ import { SessionContext, type SessionContextValue, type SessionUser, type SignIn
  *
  *   <WalletContextProvider><HackOddsAuthProvider>{children}</HackOddsAuthProvider></WalletContextProvider>
  *
- * Two ways in, one session path: an external wallet (wallet adapter) or Privy (email,
- * Google, GitHub with an embedded Solana wallet). Either way the wallet signs a SIWS
- * message and the server sets the session cookie. Without NEXT_PUBLIC_PRIVY_APP_ID only
- * external wallets are offered.
+ * Three ways in, one session path: an external wallet (wallet adapter), Privy (email,
+ * Google, GitHub with an embedded Solana wallet) or a guest wallet (a devnet keypair kept
+ * in this browser's localStorage, see src/lib/solana/guest-wallet.ts). Either way the
+ * wallet signs a SIWS message and the server sets the session cookie. Without
+ * NEXT_PUBLIC_PRIVY_APP_ID, email sign-in is not offered.
  */
 
 const PRIVY_APP_ID = process.env.NEXT_PUBLIC_PRIVY_APP_ID?.trim() || "";
@@ -35,8 +44,12 @@ export function isPrivyEnabled(): boolean {
 }
 
 function wsUrl(httpUrl: string) {
+  // The same-origin proxy has no websocket side; Privy then subscribes to public devnet.
+  if (isUsingRpcProxy()) return "wss://api.devnet.solana.com";
   return httpUrl.replace(/^http/, "ws");
 }
+
+const GUEST_ENABLED = isGuestWalletAllowed();
 
 async function postJson<T>(url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -61,6 +74,20 @@ function SessionCore({ children, privy }: { children: ReactNode; privy: PrivyBri
   const [error, setError] = useState<string | null>(null);
   const pending = useRef<Pending>(null);
   const inFlight = useRef(false);
+  // The guest keypair, once this browser has one (read after mount: localStorage is client-only).
+  const [guestKeypair, setGuestKeypair] = useState<ReturnType<typeof loadGuestKeypair>>(null);
+
+  useEffect(() => {
+    if (!GUEST_ENABLED) return;
+    const storage = browserStorage();
+    const existing = storage ? loadGuestKeypair(storage) : null;
+    if (existing) setGuestKeypair(existing);
+  }, []);
+
+  const guestSigner = useMemo<TransactionSigner | null>(
+    () => (guestKeypair ? createGuestSigner(guestKeypair) : null),
+    [guestKeypair],
+  );
 
   const adapterSigner = useMemo<TransactionSigner | null>(() => {
     const { publicKey, signMessage, signTransaction } = adapter;
@@ -155,6 +182,19 @@ function SessionCore({ children, privy }: { children: ReactNode; privy: PrivyBri
   const signIn = useCallback(
     (options: SignInOptions = {}) =>
       new Promise<void>((resolve, reject) => {
+        if (options.method === "guest") {
+          if (!GUEST_ENABLED) return reject(new Error("Guest play is only available on devnet."));
+          const storage = browserStorage();
+          if (!storage) return reject(new Error("Guest play needs browser storage. Allow site data and try again."));
+          let keypair;
+          try {
+            keypair = getOrCreateGuestKeypair(storage);
+          } catch (e) {
+            return reject(e);
+          }
+          setGuestKeypair(keypair);
+          return void siws(createGuestSigner(keypair)).then(resolve, reject);
+        }
         const wantsEmail = options.method === "email";
         if (!wantsEmail && adapterSigner) return void siws(adapterSigner).then(resolve, reject);
         if (privy && options.method !== "wallet") {
@@ -194,8 +234,16 @@ function SessionCore({ children, privy }: { children: ReactNode; privy: PrivyBri
     if (!user) return null;
     if (adapterSigner?.address === user.wallet) return adapterSigner;
     if (privy?.signer?.address === user.wallet) return privy.signer;
+    if (guestSigner?.address === user.wallet) return guestSigner;
     return null;
-  }, [user, adapterSigner, privy?.signer]);
+  }, [user, adapterSigner, privy?.signer, guestSigner]);
+
+  const isGuest = Boolean(user && guestSigner?.address === user.wallet);
+
+  const exportGuestKey = useCallback(
+    () => (guestKeypair ? exportGuestWalletJson(guestKeypair) : null),
+    [guestKeypair],
+  );
 
   const value = useMemo<SessionContextValue>(
     () => ({
@@ -205,12 +253,15 @@ function SessionCore({ children, privy }: { children: ReactNode; privy: PrivyBri
       signingIn,
       error,
       privyEnabled: Boolean(privy),
+      guestEnabled: GUEST_ENABLED,
+      isGuest,
       signIn,
       signOut,
       refresh,
       getSigner,
+      exportGuestKey,
     }),
-    [user, status, signingIn, error, privy, signIn, signOut, refresh, getSigner],
+    [user, status, signingIn, error, privy, signIn, signOut, refresh, getSigner, isGuest, exportGuestKey],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

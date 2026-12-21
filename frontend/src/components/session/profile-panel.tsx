@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronRight, FileText, LayoutDashboard, LogOut, Shield, WalletCards } from "lucide-react";
+import { ChevronRight, Download, FileText, LayoutDashboard, LogOut, Shield, TriangleAlert, WalletCards } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -25,6 +26,19 @@ export function ProfilePanel() {
         { href: "/terms", label: "Terms", icon: FileText, show: true },
         { href: "/privacy", label: "Privacy", icon: Shield, show: true },
     ].filter((l) => l.show);
+
+    function exportKey() {
+        const json = session.exportGuestKey();
+        if (!json || !session.wallet) return;
+        const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `hackodds-guest-wallet-${session.wallet.slice(0, 8)}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    }
 
     async function signOut() {
         setSigningOut(true);
@@ -67,7 +81,29 @@ export function ProfilePanel() {
                         <CopyButton value={session.wallet} label="Copy wallet address" />
                     </div>
                 </section>
-            ) : (
+            ) : null}
+
+            {session.status === "authenticated" && session.wallet && session.isGuest ? (
+                <section aria-labelledby="guest-wallet-heading" className="rounded-card border border-line bg-surface p-5 shadow-card">
+                    <div className="flex items-center gap-2">
+                        <h2 id="guest-wallet-heading" className="font-semibold">
+                            Guest wallet (this browser only)
+                        </h2>
+                        <Badge tone="warn">Guest</Badge>
+                    </div>
+                    <p className="mt-2 flex gap-2 text-sm text-muted">
+                        <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" aria-hidden />
+                        Clearing your browser data deletes this wallet and its credits. Export the key to keep it; anyone
+                        with the file can use this wallet.
+                    </p>
+                    <Button variant="secondary" className="mt-4" onClick={exportKey}>
+                        <Download aria-hidden />
+                        Export key
+                    </Button>
+                </section>
+            ) : null}
+
+            {session.status === "loading" || (session.status === "authenticated" && session.wallet) ? null : (
                 <section className="rounded-card border border-line bg-surface p-6 text-center shadow-card">
                     <p className="font-semibold">You’re not signed in</p>
                     <p className="mt-1 text-sm text-muted">Sign in to get free credits and start predicting.</p>

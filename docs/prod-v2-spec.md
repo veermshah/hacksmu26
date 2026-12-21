@@ -56,7 +56,7 @@ Instructions (every user instruction takes a separate `payer: Signer` that pays 
 - `sell(outcome: u8, shares: u64, min_proceeds: u64)`: same conditions.
 - `close_market()`: creator or admin any time; anyone after close_time.
 - `resolve_market(winning_outcome: u8)`: creator or admin, market Closed.
-- `claim()`: market Resolved, not yet claimed. Credits `shares[winning] * 1 credit` to the user balance, subtracts from pool.
+- `claim()`: market Resolved, not yet claimed. Credits `shares[winning] * 1 credit` to the user balance, subtracts from pool and from `q[winning]` (so after resolution `q[winning]` is the unclaimed winning shares the invariant checks against).
 
 Events: `UserRegistered`, `MarketCreated`, `Traded { market, user, outcome, side, shares, amount, q_after: Vec<u64>, pool_after }`, `MarketClosed`, `MarketResolved`, `Claimed`.
 

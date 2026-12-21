@@ -128,3 +128,22 @@ describe("transaction format", () => {
     expect(new PublicKey(kp.publicKey).equals(kp.publicKey)).toBe(true);
   });
 });
+
+describe("sponsor allowlist with the generated IDL layouts", () => {
+  it("accepts sell, claim, close and resolve where the payer is a read-only signer", async () => {
+    const { sellIx, claimIx, closeMarketIx, resolveMarketIx } = await import("../../../../lib/solana/instructions");
+    const base = { programId, payer: sponsor.publicKey, authority: user.publicKey, market };
+    for (const ix of [
+      sellIx({ ...base, outcome: 1, shares: 1n, minProceeds: 0n }),
+      claimIx(base),
+      closeMarketIx(base),
+      resolveMarketIx({ ...base, winningOutcome: 0 }),
+    ]) {
+      expect(check(tx([ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ix])).ok).toBe(true);
+    }
+  });
+
+  it("rejects a compute limit above 400k", () => {
+    expect(check(tx([ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }), buy()])).ok).toBe(false);
+  });
+});

@@ -3,6 +3,7 @@ import { after } from "next/server";
 import { z } from "zod";
 import { createSolanaConnection } from "../../../../../lib/solana/connection";
 import { getHackOddsProgramId, isProgramConfigured } from "../../../../../lib/solana/program-id";
+import { refreshWithin, retryWhileNotIndexed, type CacheRefreshOutcome } from "@/lib/server/cache-refresh";
 import { ingestSignature } from "@/lib/server/indexer";
 import { getRateLimiter, LIMITS } from "@/lib/server/rate-limit";
 import { clientIp, jsonError, readJson } from "@/lib/server/request";
@@ -17,6 +18,12 @@ import {
 import { claimSponsoredRegistration, releaseSponsoredRegistration } from "@/lib/server/sponsor-registrations";
 
 export const maxDuration = 30;
+
+/**
+ * How long the response waits for the read-cache write of this transaction. Confirmation
+ * takes up to 20 s, so this keeps the whole request well inside maxDuration.
+ */
+const CACHE_WAIT_MS = 6_000;
 
 /** Public sponsor info so the client can set the fee payer and `payer` account. */
 export async function GET() {
@@ -99,12 +106,26 @@ export async function POST(request: Request) {
 
   const status = await waitForConfirmation(connection, signature);
   if (status.err && check.registersUser) await releaseSponsoredRegistration(session.wallet);
+  // Write this transaction into the read cache before answering, so the client's
+  // router.refresh() right after this response already sees the new market, odds,
+  // position or balance. Bounded: a slow cache falls back to finishing in after().
+  // (See src/lib/server/cache-refresh.ts for why this beats a client-side wait.)
+  let cache: CacheRefreshOutcome | "skipped" = "skipped";
   if (status.confirmed) {
-    after(() => ingestSignature(signature).catch((e) => console.error("[sponsor] cache refresh", e)));
+    const ingest = async () => {
+      const result = await retryWhileNotIndexed(() => ingestSignature(signature), { attempts: 3, delayMs: 600 });
+      // Still unseen after the retries: the scheduled indexer sync picks it up later.
+      if ("skipped" in result && /not found/i.test(result.skipped)) throw new Error(result.skipped);
+    };
+    cache = await refreshWithin(ingest, {
+      timeoutMs: CACHE_WAIT_MS,
+      defer: (fn) => after(fn),
+      onError: (e) => console.error("[sponsor] cache refresh", e),
+    });
   }
 
   return Response.json(
-    { signature, confirmed: status.confirmed, error: status.err ?? null, instructions: check.instructions },
+    { signature, confirmed: status.confirmed, error: status.err ?? null, instructions: check.instructions, cache },
     { status: status.err ? 400 : 200, headers: { "Cache-Control": "no-store" } },
   );
 }

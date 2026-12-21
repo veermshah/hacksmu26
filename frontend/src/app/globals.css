@@ -1,35 +1,212 @@
 @import "tailwindcss";
 
-:root {
-    --background: #020617;
-    --foreground: #e2e8f0;
+/* Theme is driven by data-theme on <html>; dark is the default. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@custom-variant light (&:where([data-theme="light"], [data-theme="light"] *));
+
+/*
+ * HackOdds design tokens.
+ * Identity: deep ink surfaces, a "volt" lime brand accent, and a fixed
+ * categorical palette for outcomes (outcome 0 = mint "yes", outcome 1 = rose "no").
+ */
+:root,
+[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0a0c10;
+    --surface: #12151c;
+    --surface-2: #1a1e27;
+    --surface-3: #232835;
+    --line: #262b37;
+    --line-strong: #353c4c;
+    --fg: #f2f4f7;
+    --muted: #a0a8b8;
+    --faint: #6b7385;
+    --accent: #d4ff3a;
+    --accent-fg: #0a0c10;
+    --accent-ink: #d4ff3a;
+    --accent-soft: rgb(212 255 58 / 0.12);
+    --ring: #d4ff3a;
+    --yes: #2ee6a6;
+    --yes-soft: rgb(46 230 166 / 0.14);
+    --no: #ff5c7a;
+    --no-soft: rgb(255 92 122 / 0.14);
+    --warn: #ffc24b;
+    --warn-soft: rgb(255 194 75 / 0.14);
+    --info: #6cb8ff;
+    --o0: #2ee6a6;
+    --o1: #ff5c7a;
+    --o2: #6cb8ff;
+    --o3: #ffc24b;
+    --o4: #b48cff;
+    --o5: #ff9b52;
+    --o6: #f47ad0;
+    --o7: #9aa7bd;
+    --shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 12px 40px -24px rgb(0 0 0 / 0.8);
+}
+
+[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f6f6f2;
+    --surface: #ffffff;
+    --surface-2: #f0f0ea;
+    --surface-3: #e5e5de;
+    --line: #e1e1d9;
+    --line-strong: #c9c9bf;
+    --fg: #12141a;
+    --muted: #4f5563;
+    --faint: #6f7586;
+    --accent: #c8f22c;
+    --accent-fg: #12141a;
+    --accent-ink: #4a6400;
+    --accent-soft: rgb(200 242 44 / 0.28);
+    --ring: #4a6400;
+    --yes: #0b8a5f;
+    --yes-soft: rgb(11 138 95 / 0.12);
+    --no: #d22c4c;
+    --no-soft: rgb(210 44 76 / 0.1);
+    --warn: #9a6500;
+    --warn-soft: rgb(255 194 75 / 0.22);
+    --info: #1f6fc2;
+    --o0: #0b8a5f;
+    --o1: #d22c4c;
+    --o2: #1f6fc2;
+    --o3: #b07400;
+    --o4: #7347d6;
+    --o5: #c2560e;
+    --o6: #b8318f;
+    --o7: #5d6779;
+    --shadow: 0 1px 2px rgb(18 20 26 / 0.06), 0 12px 32px -20px rgb(18 20 26 / 0.25);
 }
 
 @theme inline {
-    --color-background: var(--background);
-    --color-foreground: var(--foreground);
-    --font-sans: "Aptos", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-    --font-mono: "Consolas", "SFMono-Regular", Menlo, monospace;
-}
+    --color-bg: var(--bg);
+    --color-surface: var(--surface);
+    --color-surface-2: var(--surface-2);
+    --color-surface-3: var(--surface-3);
+    --color-line: var(--line);
+    --color-line-strong: var(--line-strong);
+    --color-fg: var(--fg);
+    --color-muted: var(--muted);
+    --color-faint: var(--faint);
+    --color-accent: var(--accent);
+    --color-accent-fg: var(--accent-fg);
+    --color-accent-ink: var(--accent-ink);
+    --color-accent-soft: var(--accent-soft);
+    --color-yes: var(--yes);
+    --color-yes-soft: var(--yes-soft);
+    --color-no: var(--no);
+    --color-no-soft: var(--no-soft);
+    --color-warn: var(--warn);
+    --color-warn-soft: var(--warn-soft);
+    --color-info: var(--info);
 
-@media (prefers-color-scheme: dark) {
-    :root {
-        --background: #0a0a0a;
-        --foreground: #ededed;
+    --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-display: ui-rounded, "SF Pro Rounded", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+    /* Type scale: Tailwind's 1.25-ish steps plus a fluid display size. */
+    --text-display: clamp(2.5rem, 6vw + 1rem, 4.5rem);
+    --text-display--line-height: 1.02;
+    --text-display--letter-spacing: -0.035em;
+
+    --radius-card: 1.25rem;
+    --shadow-card: var(--shadow);
+
+    --animate-rise: rise 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    --animate-pulse-dot: pulse-dot 1.8s ease-in-out infinite;
+
+    @keyframes rise {
+        from {
+            opacity: 0;
+            transform: translateY(8px);
+        }
+        to {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    }
+    @keyframes pulse-dot {
+        0%,
+        100% {
+            opacity: 1;
+            transform: scale(1);
+        }
+        50% {
+            opacity: 0.45;
+            transform: scale(0.8);
+        }
     }
 }
 
-body {
-    background: var(--background);
-    color: var(--foreground);
-    font-family: var(--font-sans);
+@keyframes shimmer {
+    0% {
+        background-position: -200% 0;
+    }
+    100% {
+        background-position: 200% 0;
+    }
 }
 
-* {
-    border-color: rgb(30 41 59);
+@layer base {
+    html {
+        -webkit-text-size-adjust: 100%;
+    }
+
+    html:has(dialog[open]) {
+        overflow: hidden;
+    }
+
+    body {
+        background: var(--bg);
+        color: var(--fg);
+        font-family: var(--font-sans);
+        -webkit-font-smoothing: antialiased;
+    }
+
+    *,
+    ::before,
+    ::after {
+        border-color: var(--line);
+    }
+
+    :focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+    }
+
+    ::selection {
+        background: var(--accent);
+        color: var(--accent-fg);
+    }
+
+    dialog::backdrop {
+        background: rgb(0 0 0 / 0.6);
+    }
 }
 
-a {
-    color: inherit;
-    text-decoration: none;
+@layer utilities {
+    .tabular {
+        font-variant-numeric: tabular-nums;
+    }
+
+    .skeleton {
+        background: linear-gradient(90deg, var(--surface-2) 0%, var(--surface-3) 50%, var(--surface-2) 100%);
+        background-size: 200% 100%;
+        animation: shimmer 1.6s ease-in-out infinite;
+    }
+
+    .pb-safe {
+        padding-bottom: env(safe-area-inset-bottom);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
 }

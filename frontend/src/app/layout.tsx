@@ -1,34 +1,34 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
-import { Navbar } from "@/components/layout/navbar";
-import { Sidebar } from "@/components/layout/sidebar";
-import { WalletContextProvider } from "@/components/wallet/wallet-provider";
+import { Providers } from "@/components/providers";
+import { themeInitScript } from "@/components/ui/theme-toggle";
 
 export const metadata: Metadata = {
-    title: "HackOdds",
-    description: "Free-to-play hackathon prediction market MVP",
+    title: {
+        default: "HackOdds: live predictions for your hackathon",
+        template: "%s · HackOdds",
+    },
+    description:
+        "A free-to-play live prediction game organizers run during their event. Free credits, live odds, results settled publicly on Solana.",
+    applicationName: "HackOdds",
 };
 
-export default function RootLayout({
-    children,
-}: Readonly<{
-    children: React.ReactNode;
-}>) {
+export const viewport: Viewport = {
+    themeColor: "#0a0c10",
+    colorScheme: "dark light",
+    width: "device-width",
+    initialScale: 1,
+    viewportFit: "cover",
+};
+
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
     return (
-        <html
-            lang="en"
-            className="h-full antialiased dark"
-        >
-            <body className="min-h-full bg-slate-950 text-slate-100">
-                <WalletContextProvider>
-                    <Navbar />
-                    <div className="mx-auto flex w-full max-w-7xl flex-1">
-                        <Sidebar />
-                        <main className="w-full flex-1 p-4 sm:p-6">
-                            {children}
-                        </main>
-                    </div>
-                </WalletContextProvider>
+        <html lang="en" data-theme="dark" suppressHydrationWarning className="h-full">
+            <head>
+                <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+            </head>
+            <body className="min-h-full bg-bg text-fg antialiased">
+                <Providers>{children}</Providers>
             </body>
         </html>
     );

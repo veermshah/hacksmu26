@@ -1,0 +1,31 @@
+
+Found a 'test' script in the Anchor.toml. Running it as a test suite!
+
+Running test suite: "/home/runner/work/hacksmu26/hacksmu26/contracts/Anchor.toml"
+
+
+
+  hack_odds
+    config
+      ✔ refuses a signer that is not the upgrade authority (80ms)
+      ✔ lets the upgrade authority initialize once (276ms)
+    users and organizers
+      ✔ grants signup credits once per user, with rent paid by the sponsor (1216ms)
+      ✔ only the admin approves organizers (394ms)
+    market lifecycle
+      ✔ refuses market creation by a wallet that is not admin or organizer
+      ✔ validates market arguments
+      ✔ an organizer creates a market funded with ceil(b ln n) (361ms)
+      ✔ the admin creates a market without an organizer account (401ms)
+      ✔ buy matches the golden vector and respects max_cost (410ms)
+      ✔ buy fails without enough credits or with a bad outcome
+      ✔ a buy then sell round trip never returns more than it cost (1998ms)
+      ✔ bob takes a position on the losing side (403ms)
+      ✔ only the creator or admin can close before close_time (415ms)
+      ✔ anyone can close once close_time has passed (2825ms)
+      ✔ only the creator or admin resolves, and only a closed market (407ms)
+      ✔ winners claim one credit per share, once; losers have nothing to claim (418ms)
+
+
+  16 passing (10s)
+

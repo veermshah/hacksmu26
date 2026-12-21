@@ -1,0 +1,8 @@
+versions: ok
+keys-sync: ok
+anchor-build: ok
+cargo-test: ok
+npm-ci: ok
+anchor-test: ok
+airdrop: balance 0 of 1300000000 lamports needed
+deploy: FAILED (exit 1)

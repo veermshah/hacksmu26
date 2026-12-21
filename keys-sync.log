@@ -1,0 +1,10 @@
+Syncing program ids for the configured cluster (localnet)
+
+Found incorrect program id declaration in "/home/runner/work/hacksmu26/hacksmu26/contracts/programs/hack_odds/src/lib.rs"
+Updated to CF2K7hoz61PoFM1GbhF1qNoz4drPS5w2PS8vfW52Yieg
+
+Found incorrect program id declaration in Anchor.toml for the program `hack_odds`
+Updated to CF2K7hoz61PoFM1GbhF1qNoz4drPS5w2PS8vfW52Yieg
+
+All program id declarations are synced.
+Please rebuild the program to update the generated artifacts.

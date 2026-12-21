@@ -1,0 +1,3 @@
+commit=92b29ad0345d65279f6f14e9f34f7fdc5a52380b
+run=https://github.com/veermshah/hacksmu26/actions/runs/50880808451
+outcome=failure

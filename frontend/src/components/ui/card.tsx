@@ -1,33 +1,32 @@
-import { HTMLAttributes } from "react";
+import type { HTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
 export function Card({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
     return (
         <div
-            className={cn(
-                "rounded-2xl border border-slate-800/80 bg-slate-900/70 p-5 shadow-[0_20px_80px_-40px_rgba(34,211,238,0.45)]",
-                className,
-            )}
+            className={cn("rounded-card border border-line bg-surface p-5 shadow-card", className)}
             {...props}
         />
     );
 }
 
-export function CardTitle({
+export function SectionHeading({
+    title,
+    action,
     className,
-    ...props
-}: HTMLAttributes<HTMLHeadingElement>) {
+    id,
+}: {
+    title: string;
+    action?: React.ReactNode;
+    className?: string;
+    id?: string;
+}) {
     return (
-        <h3
-            className={cn("text-lg font-semibold tracking-tight", className)}
-            {...props}
-        />
+        <div className={cn("mb-3 flex items-end justify-between gap-3", className)}>
+            <h2 id={id} className="text-lg font-semibold tracking-tight">
+                {title}
+            </h2>
+            {action}
+        </div>
     );
-}
-
-export function CardDescription({
-    className,
-    ...props
-}: HTMLAttributes<HTMLParagraphElement>) {
-    return <p className={cn("text-sm text-slate-400", className)} {...props} />;
 }

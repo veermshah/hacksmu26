@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local-only Privy staging install (see docs in src/lib/privy)
+/.privy-staging
+src/lib/privy/node_modules

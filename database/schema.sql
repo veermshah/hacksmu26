@@ -1,153 +1,295 @@
+-- HackOdds prod-v2 schema (fresh install).
+-- The Solana program is the only ledger. Everything here is either off-chain metadata
+-- (events, market slugs and rules) or a read cache filled by /api/indexer/sync and by
+-- the gasless sponsor endpoint after each confirmed transaction.
+-- Existing databases: apply database/migrations/2026-12-prod-v2.sql instead.
+
 create extension if not exists "pgcrypto";
 
-create type user_role as enum ('user', 'admin');
-create type market_status as enum ('draft', 'pending_attestation', 'upcoming', 'active', 'closed', 'resolved', 'cancelled');
-create type market_type as enum ('binary', 'multi');
-create type trade_side as enum ('buy');
-
-create table if not exists users (
+-- ---------------------------------------------------------------------------
+-- Off-chain grouping: events (hackathons). Markets belong to at most one event.
+-- ---------------------------------------------------------------------------
+create table if not exists events (
   id uuid primary key default gen_random_uuid(),
-  wallet_address text unique not null,
-  username text not null,
-  avatar_url text,
-  role user_role not null default 'user',
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-create table if not exists user_balances (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null unique references users(id) on delete cascade,
-  balance numeric(14, 2) not null default 0,
-  updated_at timestamptz not null default now()
-);
-
-create table if not exists markets (
-  id uuid primary key default gen_random_uuid(),
-  title text not null,
-  slug text unique not null,
-  description text not null,
-  market_type market_type not null,
-  resolution_source text not null,
-  resolution_rules text not null,
-  status market_status not null default 'draft',
-  close_time timestamptz not null,
-  resolved_at timestamptz,
-  created_by uuid not null references users(id),
-  resolver_user_id uuid references users(id),
-  creator_attestation_accepted boolean not null default false,
-  resolver_attestation_accepted boolean not null default false,
-  creator_attested_at timestamptz,
-  resolver_attested_at timestamptz,
-  resolved_by uuid references users(id),
-  dispute_window_minutes integer not null default 30,
-  onchain_market_id text,
+  slug text not null unique check (slug ~ '^[a-z0-9][a-z0-9-]{1,63}$'),
+  name text not null check (char_length(name) between 1 and 120),
+  description text,
+  organizer_wallet text not null,
+  starts_at timestamptz,
+  ends_at timestamptz,
+  -- Secret join code; never exposed through the anon role (see column grants below).
+  invite_code text not null unique,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  constraint markets_creator_resolver_distinct
-    check (resolver_user_id is null or resolver_user_id <> created_by)
+  constraint events_time_order check (ends_at is null or starts_at is null or ends_at > starts_at)
 );
 
-create table if not exists market_outcomes (
+-- ---------------------------------------------------------------------------
+-- Markets: organizer metadata (slug, event, rules) + cached chain state.
+-- status 'pending' = metadata saved, create_market not yet seen on chain.
+-- Amounts are micro-units (6 decimals) stored as numeric(20,0) to hold any u64.
+-- ---------------------------------------------------------------------------
+create table if not exists markets (
   id uuid primary key default gen_random_uuid(),
-  market_id uuid not null references markets(id) on delete cascade,
-  label text not null,
-  symbol text not null,
-  current_price numeric(8, 4) not null default 0.50,
-  volume numeric(14, 2) not null default 0,
-  is_winner boolean,
+  slug text not null unique,
+  slug_hash text not null unique check (slug_hash ~ '^[0-9a-f]{64}$'),
+  address text unique,
+  event_id uuid references events(id) on delete set null,
+  creator_wallet text,
+  question text not null,
+  description text,
+  rules text,
+  resolution_source text,
+  outcome_labels text[] not null default '{}',
+  liquidity_b numeric(20, 0),
+  q numeric(20, 0)[] not null default '{}',
+  -- Prices in micro (1000000 = 1.0), computed by the indexer with the program's LMSR.
+  prices bigint[] not null default '{}',
+  pool numeric(20, 0) not null default 0,
+  subsidy numeric(20, 0) not null default 0,
+  total_volume numeric(20, 0) not null default 0,
+  traders integer not null default 0,
+  close_time timestamptz,
+  status text not null default 'pending' check (status in ('pending', 'open', 'closed', 'resolved')),
+  winning_outcome smallint,
+  onchain_created_at timestamptz,
+  resolved_at timestamptz,
+  synced_at timestamptz,
   created_at timestamptz not null default now(),
-  unique (market_id, symbol),
-  unique (market_id, id)
+  updated_at timestamptz not null default now()
 );
 
-create table if not exists trades (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references users(id),
-  market_id uuid not null references markets(id),
-  outcome_id uuid not null references market_outcomes(id),
-  side trade_side not null default 'buy',
-  quantity numeric(14, 4) not null,
-  price numeric(8, 4) not null,
-  total_cost numeric(14, 2) not null,
-  tx_signature text,
-  created_at timestamptz not null default now()
+create table if not exists user_accounts (
+  wallet text primary key,
+  display_name text check (display_name is null or char_length(display_name) between 1 and 32),
+  balance numeric(20, 0) not null default 0,
+  total_volume numeric(20, 0) not null default 0,
+  realized_pnl numeric(20, 0) not null default 0,
+  registered_at timestamptz,
+  synced_at timestamptz not null default now()
 );
 
 create table if not exists positions (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references users(id),
-  market_id uuid not null references markets(id),
-  outcome_id uuid not null references market_outcomes(id),
-  quantity numeric(14, 4) not null default 0,
-  avg_cost numeric(8, 4) not null default 0,
-  unrealized_pnl numeric(14, 2) not null default 0,
-  realized_pnl numeric(14, 2) not null default 0,
-  updated_at timestamptz not null default now(),
-  unique (user_id, market_id, outcome_id)
+  market_address text not null,
+  owner_wallet text not null,
+  address text not null unique,
+  shares numeric(20, 0)[] not null default '{}',
+  cost_basis numeric(20, 0) not null default 0,
+  claimed boolean not null default false,
+  synced_at timestamptz not null default now(),
+  primary key (market_address, owner_wallet)
 );
 
-create table if not exists market_resolutions (
-  id uuid primary key default gen_random_uuid(),
-  market_id uuid not null unique references markets(id) on delete cascade,
-  resolved_by uuid not null references users(id),
-  winning_outcome_id uuid references market_outcomes(id),
-  resolution_notes text not null,
-  resolution_source_url text not null,
-  created_at timestamptz not null default now(),
-  constraint market_resolutions_outcome_belongs_to_market
-    foreign key (market_id, winning_outcome_id)
-    references market_outcomes(market_id, id)
+-- Activity from program events: Traded (buy/sell) and Claimed (claim).
+-- (signature, event_index) is unique per emitted event.
+create table if not exists trades (
+  signature text not null,
+  event_index integer not null,
+  slot bigint,
+  block_time timestamptz,
+  market_address text not null,
+  wallet text not null,
+  outcome smallint not null,
+  side text not null check (side in ('buy', 'sell', 'claim')),
+  shares numeric(20, 0) not null,
+  amount numeric(20, 0) not null,
+  q_after numeric(20, 0)[],
+  pool_after numeric(20, 0),
+  primary key (signature, event_index)
 );
 
-create table if not exists activity_events (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid references users(id),
-  market_id uuid references markets(id),
-  event_type text not null,
-  metadata jsonb not null default '{}'::jsonb,
+create table if not exists organizers (
+  wallet text primary key,
+  active boolean not null,
+  approved_by text,
+  synced_at timestamptz not null default now()
+);
+
+create table if not exists program_config (
+  id boolean primary key default true check (id),
+  admin text not null,
+  signup_grant numeric(20, 0) not null,
+  max_liquidity_b numeric(20, 0) not null,
+  total_subsidy numeric(20, 0) not null,
+  total_users numeric(20, 0) not null,
+  synced_at timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------------------------
+-- Server-only tables (no anon access at all).
+-- ---------------------------------------------------------------------------
+create table if not exists indexer_state (
+  key text primary key,
+  value text not null,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists auth_nonces (
+  nonce_hash text primary key,
+  expires_at timestamptz not null
+);
+
+create table if not exists rate_limits (
+  key text primary key,
+  tokens double precision not null,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists gemini_usage (
+  day date primary key,
+  count integer not null default 0
+);
+
+create table if not exists sponsored_registrations (
+  wallet text primary key,
   created_at timestamptz not null default now()
 );
 
-create index if not exists idx_markets_status on markets(status);
-create index if not exists idx_markets_close_time on markets(close_time);
-create index if not exists idx_markets_resolver_status on markets(resolver_user_id, status);
-create index if not exists idx_markets_creator_status on markets(created_by, status);
-create index if not exists idx_trades_market_id on trades(market_id);
-create index if not exists idx_trades_user_id on trades(user_id);
-create index if not exists idx_activity_created_at on activity_events(created_at desc);
+create index if not exists cache_markets_event_idx on markets(event_id);
+create index if not exists cache_markets_status_close_idx on markets(status, close_time);
+create index if not exists cache_markets_volume_idx on markets(total_volume desc);
+create index if not exists cache_positions_owner_idx on positions(owner_wallet);
+create index if not exists cache_trades_market_time_idx on trades(market_address, block_time desc);
+create index if not exists cache_trades_wallet_time_idx on trades(wallet, block_time desc);
+create index if not exists cache_trades_time_idx on trades(block_time desc);
+create index if not exists cache_user_accounts_balance_idx on user_accounts(balance desc);
+create index if not exists auth_nonces_expires_idx on auth_nonces(expires_at);
 
--- Basic trigger for audit timestamps.
 create or replace function set_updated_at()
-returns trigger as $$
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
 begin
   new.updated_at = now();
   return new;
 end;
-$$ language plpgsql;
+$$;
 
-drop trigger if exists users_set_updated_at on users;
-create trigger users_set_updated_at before update on users
+drop trigger if exists events_set_updated_at on events;
+create trigger events_set_updated_at before update on events
 for each row execute function set_updated_at();
 
 drop trigger if exists markets_set_updated_at on markets;
 create trigger markets_set_updated_at before update on markets
 for each row execute function set_updated_at();
 
-drop trigger if exists user_balances_set_updated_at on user_balances;
-create trigger user_balances_set_updated_at before update on user_balances
-for each row execute function set_updated_at();
+-- Token bucket (mirrors takeFromBucket in src/lib/server/rate-limit.ts). Row-locked.
+create or replace function take_rate_limit_token(
+  p_key text,
+  p_capacity double precision,
+  p_refill_per_sec double precision,
+  p_cost double precision default 1
+)
+returns table (allowed boolean, tokens double precision)
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_tokens double precision;
+  v_updated timestamptz;
+  v_now timestamptz := clock_timestamp();
+begin
+  insert into public.rate_limits as r (key, tokens, updated_at)
+  values (p_key, p_capacity, v_now)
+  on conflict (key) do nothing;
 
-drop trigger if exists positions_set_updated_at on positions;
-create trigger positions_set_updated_at before update on positions
-for each row execute function set_updated_at();
+  select r.tokens, r.updated_at into v_tokens, v_updated
+  from public.rate_limits r where r.key = p_key for update;
 
--- Core policy placeholders for future hardened RLS configuration.
-alter table users enable row level security;
-alter table user_balances enable row level security;
+  v_tokens := least(p_capacity, v_tokens + greatest(0, extract(epoch from (v_now - v_updated))) * p_refill_per_sec);
+
+  if v_tokens >= p_cost then
+    v_tokens := v_tokens - p_cost;
+    allowed := true;
+  else
+    allowed := false;
+  end if;
+
+  update public.rate_limits r set tokens = v_tokens, updated_at = v_now where r.key = p_key;
+  tokens := v_tokens;
+  return next;
+end;
+$$;
+
+-- Daily Gemini draft cap. Returns whether this draft is allowed and today's count.
+create or replace function increment_gemini_usage(p_day date, p_limit integer)
+returns table (allowed boolean, used integer)
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_count integer;
+begin
+  insert into public.gemini_usage as g (day, count) values (p_day, 0)
+  on conflict (day) do nothing;
+
+  select g.count into v_count from public.gemini_usage g where g.day = p_day for update;
+
+  if v_count < p_limit then
+    update public.gemini_usage g set count = v_count + 1 where g.day = p_day;
+    allowed := true;
+    used := v_count + 1;
+  else
+    allowed := false;
+    used := v_count;
+  end if;
+  return next;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Row level security.
+-- Cache tables: anyone may read; only the service role may write.
+-- Server-only tables: RLS on with no anon/authenticated policy, privileges revoked.
+-- ---------------------------------------------------------------------------
+alter table events enable row level security;
 alter table markets enable row level security;
-alter table market_outcomes enable row level security;
-alter table trades enable row level security;
+alter table user_accounts enable row level security;
 alter table positions enable row level security;
-alter table market_resolutions enable row level security;
-alter table activity_events enable row level security;
+alter table trades enable row level security;
+alter table organizers enable row level security;
+alter table program_config enable row level security;
+alter table indexer_state enable row level security;
+alter table auth_nonces enable row level security;
+alter table rate_limits enable row level security;
+alter table gemini_usage enable row level security;
+alter table sponsored_registrations enable row level security;
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['events', 'markets', 'user_accounts', 'positions', 'trades', 'organizers', 'program_config'] loop
+    execute format('drop policy if exists %I on %I', t || '_public_read', t);
+    execute format('create policy %I on %I for select to anon, authenticated using (true)', t || '_public_read', t);
+    execute format('drop policy if exists %I on %I', t || '_service_write', t);
+    execute format('create policy %I on %I for all to service_role using (true) with check (true)', t || '_service_write', t);
+    execute format('revoke insert, update, delete, truncate on %I from anon, authenticated', t);
+    execute format('grant select on %I to anon, authenticated', t);
+    execute format('grant all on %I to service_role', t);
+  end loop;
+
+  foreach t in array array['indexer_state', 'auth_nonces', 'rate_limits', 'gemini_usage', 'sponsored_registrations'] loop
+    execute format('revoke all on %I from anon, authenticated', t);
+    execute format('grant all on %I to service_role', t);
+    execute format('drop policy if exists %I on %I', t || '_service_all', t);
+    execute format('create policy %I on %I for all to service_role using (true) with check (true)', t || '_service_all', t);
+  end loop;
+end $$;
+
+-- events.invite_code is secret: anon/authenticated may read every column except it.
+revoke select on events from anon, authenticated;
+grant select (id, slug, name, description, organizer_wallet, starts_at, ends_at, created_at, updated_at)
+  on events to anon, authenticated;
+
+-- Markets that only exist as unsaved metadata are hidden from the public.
+drop policy if exists markets_public_read on markets;
+create policy markets_public_read on markets for select to anon, authenticated using (status <> 'pending');
+
+revoke execute on function take_rate_limit_token(text, double precision, double precision, double precision) from public, anon, authenticated;
+revoke execute on function increment_gemini_usage(date, integer) from public, anon, authenticated;
+grant execute on function take_rate_limit_token(text, double precision, double precision, double precision) to service_role;
+grant execute on function increment_gemini_usage(date, integer) to service_role;

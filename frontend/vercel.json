@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "indexer-sync": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/indexer/sync",
+      "requestMethod": "GET"
+    }
+  }
+}

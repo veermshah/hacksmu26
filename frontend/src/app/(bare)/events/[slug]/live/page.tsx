@@ -4,14 +4,17 @@ import { notFound } from "next/navigation";
 import { getEvent } from "@/data/events";
 import { getMarket, listMarkets } from "@/data/markets";
 import { getLeaderboard } from "@/data/leaderboard";
-import { LiveDot } from "@/components/ui/badge";
+import { CheckCircle2, Lock } from "lucide-react";
+import { Badge, LiveDot } from "@/components/ui/badge";
 import { Wordmark } from "@/components/ui/logo";
 import { displayNameFor, formatCredits, formatShares, timeAgo } from "@/components/ui/format";
 import { outcomeColor } from "@/components/ui/outcome-color";
 import { OddsBar } from "@/components/market/odds-bar";
 import { AutoRefresh } from "@/components/event/auto-refresh";
 import { FullscreenButton } from "@/components/event/fullscreen-button";
-import type { MarketDetail, TradeRecord } from "@/types/app";
+import { liveBoardMarkets, liveBoardPhase, type LiveBoardPhase } from "@/lib/live-board";
+import { cn } from "@/lib/utils";
+import type { MarketDetail, MarketOutcome, MarketSummary, TradeRecord } from "@/types/app";
 
 type Params = Promise<{ slug: string }>;
 
@@ -26,12 +29,13 @@ export default async function LiveBoardPage({ params }: { params: Params }) {
     const event = await getEvent(slug);
     if (!event) notFound();
 
-    const [open, leaderboard, headerList] = await Promise.all([
-        listMarkets({ eventSlug: slug, status: "open" }),
+    const [markets, leaderboard, headerList] = await Promise.all([
+        listMarkets({ eventSlug: slug }),
         getLeaderboard({ eventSlug: slug }),
         headers(),
     ]);
-    const top = [...open].sort((a, b) => b.volume - a.volume).slice(0, 4);
+    // Open markets first, then closed ones awaiting a result, then resolved ones.
+    const top = liveBoardMarkets(markets, { limit: 6 });
     const details = (await Promise.all(top.map((m) => getMarket(m.slug)))).filter((m): m is MarketDetail => m !== null);
     const byMarket = new Map(details.map((m) => [m.slug, m]));
     const trades: (TradeRecord & { market: MarketDetail })[] = details
@@ -67,29 +71,9 @@ export default async function LiveBoardPage({ params }: { params: Params }) {
                             <p className="mt-2 text-[clamp(1rem,1.6vw,1.5rem)] text-muted">Join now to get your free credits.</p>
                         </div>
                     ) : (
-                        top.map((summary) => {
-                            const market = byMarket.get(summary.slug) ?? summary;
-                            const outcomes = [...market.outcomes].sort((a, b) => b.price - a.price).slice(0, 4);
-                            return (
-                                <section
-                                    key={summary.slug}
-                                    className="flex flex-col rounded-card border border-line bg-surface p-[2.5vh]"
-                                    aria-label={market.question}
-                                >
-                                    <h2 className="mb-[2vh] font-display text-[clamp(1.25rem,2.2vw,2.25rem)] leading-tight font-bold text-balance">
-                                        {market.question}
-                                    </h2>
-                                    <div className="mt-auto space-y-[1.2vh]">
-                                        {outcomes.map((o) => (
-                                            <OddsBar key={o.index} outcome={o} size="xl" />
-                                        ))}
-                                    </div>
-                                    <p className="tabular mt-[1.5vh] text-[clamp(0.85rem,1.1vw,1.1rem)] text-faint">
-                                        {formatCredits(market.volume, { compact: true })} credits traded · {market.traders} traders
-                                    </p>
-                                </section>
-                            );
-                        })
+                        top.map((summary) => (
+                            <LiveMarketCard key={summary.slug} market={byMarket.get(summary.slug) ?? summary} phase={liveBoardPhase(summary)} />
+                        ))
                     )}
                 </main>
 
@@ -150,5 +134,61 @@ export default async function LiveBoardPage({ params }: { params: Params }) {
                 </aside>
             </div>
         </div>
+    );
+}
+
+function LiveMarketCard({ market, phase }: { market: MarketSummary | MarketDetail; phase: LiveBoardPhase }) {
+    const winningOutcome = "winningOutcome" in market ? market.winningOutcome : null;
+    const winner: MarketOutcome | undefined =
+        phase === "resolved" && winningOutcome !== null ? market.outcomes.find((o) => o.index === winningOutcome) : undefined;
+    const sorted = [...market.outcomes].sort((a, b) => b.price - a.price);
+    // A resolved market always shows its winner, even if it was a long shot.
+    const outcomes = (winner ? [winner, ...sorted.filter((o) => o.index !== winner.index)] : sorted).slice(0, 4);
+    const statusText = "text-[clamp(0.9rem,1.2vw,1.25rem)]";
+    return (
+        <section
+            className={cn(
+                "flex flex-col rounded-card border bg-surface p-[2.5vh]",
+                phase === "resolved" ? "border-accent-ink/40" : "border-line",
+            )}
+            aria-label={market.question}
+        >
+            <div className="mb-[1.2vh]">
+                {phase === "open" ? (
+                    <Badge tone="yes" className={statusText}>
+                        <LiveDot />
+                        Trading
+                    </Badge>
+                ) : phase === "awaiting" ? (
+                    <Badge tone="warn" className={statusText}>
+                        <Lock className="size-[1em]" aria-hidden />
+                        Trading closed · awaiting result
+                    </Badge>
+                ) : (
+                    <Badge tone="accent" className={statusText}>
+                        <CheckCircle2 className="size-[1em]" aria-hidden />
+                        {winner ? `Result: ${winner.label}` : "Resolved"}
+                    </Badge>
+                )}
+            </div>
+            <h2 className="mb-[2vh] font-display text-[clamp(1.25rem,2.2vw,2.25rem)] leading-tight font-bold text-balance">
+                {market.question}
+            </h2>
+            <div className="mt-auto space-y-[1.2vh]">
+                {outcomes.map((o) => (
+                    <OddsBar
+                        key={o.index}
+                        outcome={o}
+                        size="xl"
+                        winner={winner?.index === o.index}
+                        className={cn(phase !== "open" && winner?.index !== o.index && "opacity-60")}
+                    />
+                ))}
+            </div>
+            <p className="tabular mt-[1.5vh] text-[clamp(0.85rem,1.1vw,1.1rem)] text-faint">
+                {phase === "open" ? null : phase === "awaiting" ? "Final odds · " : "Closing odds · "}
+                {formatCredits(market.volume, { compact: true })} credits traded · {market.traders} traders
+            </p>
+        </section>
     );
 }

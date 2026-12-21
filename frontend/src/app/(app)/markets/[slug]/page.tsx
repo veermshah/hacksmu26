@@ -123,7 +123,8 @@ export default async function MarketPage({ params }: { params: Params }) {
                                                 className="inline-flex items-center gap-1 break-all font-medium text-accent-ink hover:underline"
                                             >
                                                 {market.resolutionSource.replace(/^https?:\/\//, "")}
-                                                <ExternalLink className="size-3.5 shrink-0" aria-label="(opens in a new tab)" />
+                                                <ExternalLink className="size-3.5 shrink-0" aria-hidden />
+                                                <span className="sr-only">(opens in a new tab)</span>
                                             </a>
                                         ) : (
                                             market.resolutionSource || "Set by the organizer"

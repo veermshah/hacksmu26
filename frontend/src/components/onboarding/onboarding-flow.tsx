@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Coins, Gavel, LineChart, Mail, Sparkles, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -164,13 +165,13 @@ export function OnboardingFlow({ next }: { next: string }) {
                 </ul>
                 <p className="mt-8 text-center text-xs text-faint">
                     By continuing you agree to the{" "}
-                    <a href="/terms" className="underline underline-offset-2 hover:text-fg">
+                    <Link href="/terms" className="underline underline-offset-2 hover:text-fg">
                         Terms
-                    </a>{" "}
+                    </Link>{" "}
                     and{" "}
-                    <a href="/privacy" className="underline underline-offset-2 hover:text-fg">
+                    <Link href="/privacy" className="underline underline-offset-2 hover:text-fg">
                         Privacy notice
-                    </a>
+                    </Link>
                     .
                 </p>
             </div>

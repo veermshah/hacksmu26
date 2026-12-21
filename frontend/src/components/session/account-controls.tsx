@@ -50,10 +50,11 @@ export function AccountControls() {
             <BalancePill balance={session.balance} />
             <Link
                 href="/profile"
-                className="hidden h-10 items-center gap-2 rounded-xl px-2 text-sm font-medium text-muted hover:bg-surface-2 hover:text-fg lg:inline-flex"
+                className="hidden h-10 items-center gap-2 rounded-xl px-2 text-sm font-medium text-muted hover:bg-surface-2 hover:text-fg md:inline-flex"
+                aria-label={`Profile: ${name}`}
             >
                 <Avatar name={name} />
-                <span className="max-w-32 truncate">{name}</span>
+                <span className="hidden max-w-32 truncate lg:inline">{name}</span>
             </Link>
         </div>
     );

@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import Link from "next/link";
 import { ArrowRight, Megaphone, Sparkles, Trophy, Zap } from "lucide-react";
 import { listEvents } from "@/data/events";
@@ -18,6 +19,8 @@ function pickEvents(events: EventSummary[]) {
 }
 
 export default async function LandingPage() {
+    // Live/upcoming grouping depends on the current time, so render per request.
+    await connection();
     const { live, upcoming } = pickEvents(await listEvents());
 
     return (

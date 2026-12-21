@@ -225,7 +225,8 @@ export function TradePanel({ onDone, className, id }: { onDone?: () => void; cla
                     {quote && Number.isFinite(quote.newPrice) ? (
                         <span className="inline-flex items-center gap-1">
                             {formatPercent(selected.price)}
-                            <ArrowRight className="size-3.5 text-faint" aria-label="to" />
+                            <ArrowRight className="size-3.5 text-faint" aria-hidden />
+                            <span className="sr-only">to</span>
                             <span style={{ color }}>{formatPercent(quote.newPrice)}</span>
                         </span>
                     ) : (

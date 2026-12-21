@@ -36,13 +36,15 @@ export function MarketCard({ market }: { market: MarketSummary }) {
             <dl className="mt-4 flex items-center gap-4 text-xs text-muted">
                 <div className="flex items-center gap-1">
                     <dt>
-                        <BarChart3 className="size-3.5" aria-label="Volume" />
+                        <BarChart3 className="size-3.5" aria-hidden />
+                        <span className="sr-only">Volume</span>
                     </dt>
                     <dd className="tabular">{formatCredits(market.volume, { compact: true })} cr</dd>
                 </div>
                 <div className="flex items-center gap-1">
                     <dt>
-                        <Users className="size-3.5" aria-label="Traders" />
+                        <Users className="size-3.5" aria-hidden />
+                        <span className="sr-only">Traders</span>
                     </dt>
                     <dd className="tabular">{market.traders}</dd>
                 </div>

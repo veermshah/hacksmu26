@@ -12,9 +12,17 @@ export const metadata: Metadata = { title: "Join an event" };
 
 type Params = Promise<{ code: string }>;
 
+function safeDecode(value: string) {
+    try {
+        return decodeURIComponent(value);
+    } catch {
+        return value;
+    }
+}
+
 export default async function JoinPage({ params }: { params: Params }) {
     const { code } = await params;
-    const event = (await getEventByInvite(decodeURIComponent(code))) as unknown as EventSummary | null;
+    const event = (await getEventByInvite(safeDecode(code))) as unknown as EventSummary | null;
 
     if (!event) {
         return (

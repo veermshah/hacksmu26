@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import type { Metadata } from "next";
 import { CalendarX } from "lucide-react";
 import { listEvents } from "@/data/events";
@@ -11,6 +12,7 @@ import { JoinCodeForm } from "@/components/event/join-code-form";
 export const metadata: Metadata = { title: "Events" };
 
 export default async function EventsPage() {
+    await connection();
     const events = await listEvents();
     const groups = {
         live: events.filter((e) => eventPhase(e.startsAt, e.endsAt) === "live"),

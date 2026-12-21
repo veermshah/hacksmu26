@@ -28,7 +28,7 @@ export function MobileTradeBar() {
     return (
         <>
             {tradable ? (
-                <div className="fixed inset-x-0 bottom-16 z-30 border-t border-line bg-bg/95 px-4 py-3 backdrop-blur-md md:bottom-0 lg:hidden">
+                <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 border-t border-line bg-bg/95 px-4 py-3 backdrop-blur-md md:bottom-0 lg:hidden">
                     {isBinaryYesNo(labels) || market.outcomes.length === 2 ? (
                         <div className="grid grid-cols-2 gap-2">
                             {market.outcomes.map((o) => (

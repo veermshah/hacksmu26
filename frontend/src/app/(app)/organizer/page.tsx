@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import type { Metadata } from "next";
 import { getEvent, listEvents } from "@/data/events";
 import { listMarkets } from "@/data/markets";
@@ -8,6 +9,7 @@ import type { EventDetail } from "@/types/app";
 export const metadata: Metadata = { title: "Organizer" };
 
 export default async function OrganizerPage() {
+    await connection();
     const viewer = await getViewer();
     if (!viewer) {
         return <OrganizerDashboard events={[]} markets={[]} />;

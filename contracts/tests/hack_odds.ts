@@ -13,8 +13,15 @@ import { createHash } from "node:crypto";
 import { assert } from "chai";
 
 import type { HackOdds } from "../target/types/hack_odds";
-import idl from "../target/idl/hack_odds.json";
-import vectors from "../../docs/lmsr-vectors.json";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+// Read JSON with fs: newer Node versions load .ts tests as ES modules, where a bare
+// JSON import needs an import attribute that ts-node and tsc don't emit.
+// Paths are relative to contracts/, where `anchor test` runs.
+const readJson = (p: string) => JSON.parse(readFileSync(resolve(process.cwd(), p), "utf8"));
+const idl = readJson("target/idl/hack_odds.json");
+const vectors = readJson("../docs/lmsr-vectors.json") as typeof import("../../docs/lmsr-vectors.json");
 
 const BPF_LOADER_UPGRADEABLE = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 const ONE = 1_000_000; // 1 credit or 1 share in micro-units

@@ -76,9 +76,18 @@ export interface PortfolioPosition {
     currentValue: number;
     /** Credits claimable now (resolved, winning, not yet claimed). */
     claimable: number;
+    /** Once resolved: whether this outcome won. null while the market is open or closed. */
+    won: boolean | null;
+    /** The market's winnings for this wallet were claimed (Position.claimed). */
+    claimed: boolean;
 }
 
-export interface PortfolioHistoryItem extends TradeRecord {
+/** Portfolio history includes claims (payouts after resolution) alongside buys and sells. */
+export type PortfolioHistorySide = TradeSide | "claim";
+
+export interface PortfolioHistoryItem extends Omit<TradeRecord, "side"> {
+    /** "claim": shares and amount are both the payout in credits; qAfter is empty. */
+    side: PortfolioHistorySide;
     question: string;
     outcomeLabel: string;
 }

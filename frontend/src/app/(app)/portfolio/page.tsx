@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { WalletCards } from "lucide-react";
 import { getMarket } from "@/data/markets";
-import { getPortfolio } from "@/data/portfolio";
+import { getPortfolio, splitPositions } from "@/data/portfolio";
 import { PageHeader } from "@/components/ui/page-header";
 import { FilterTabs } from "@/components/ui/filter-tabs";
 import { Stat } from "@/components/ui/stat";
@@ -11,6 +11,7 @@ import { SignInPrompt } from "@/components/portfolio/sign-in-prompt";
 import { PositionsList } from "@/components/portfolio/positions-list";
 import { HistoryList } from "@/components/portfolio/history-list";
 import { Claimables } from "@/components/portfolio/claimables";
+import { SettledList } from "@/components/portfolio/settled-list";
 import type { MarketDetail } from "@/types/app";
 
 export const metadata: Metadata = { title: "Portfolio" };
@@ -42,7 +43,8 @@ export default async function PortfolioPage({ searchParams }: { searchParams: Se
         .map((position, i) => ({ position, market: claimMarkets[i] }))
         .filter((item): item is { position: typeof item.position; market: MarketDetail } => item.market !== null);
 
-    const active = portfolio.positions.filter((p) => p.shares > 0 && !(p.status === "resolved" && p.claimable === 0));
+    // Claimed and losing positions move to "Settled" instead of disappearing.
+    const { active, settled } = splitPositions(portfolio.positions);
     const positionsValue = active.reduce((sum, p) => sum + p.currentValue, 0);
     const unrealized = active.reduce((sum, p) => sum + (p.currentValue - p.costBasis), 0);
 
@@ -72,7 +74,14 @@ export default async function PortfolioPage({ searchParams }: { searchParams: Se
                         { label: "History", href: "/portfolio?view=history", active: view === "history", count: portfolio.history.length },
                     ]}
                 />
-                {view === "positions" ? <PositionsList positions={active} /> : <HistoryList history={portfolio.history} />}
+                {view === "positions" ? (
+                    <>
+                        <PositionsList positions={active} />
+                        <SettledList positions={settled} />
+                    </>
+                ) : (
+                    <HistoryList history={portfolio.history} />
+                )}
             </div>
         </div>
     );

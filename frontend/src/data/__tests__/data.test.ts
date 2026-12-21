@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { credits, likePattern, summaryFromRow, tradeFromRow, type MarketRow } from "../_shared";
 import { eventPnl } from "../leaderboard";
-import { positionsFor } from "../portfolio";
+import { historyItemFromRow, positionsFor, splitPositions } from "../portfolio";
 import { quoteTrade } from "../../hooks/use-trade";
 
 describe("unit conversion", () => {
@@ -78,6 +78,62 @@ describe("portfolio positions", () => {
     expect(rows.map((r) => [r.currentValue, r.claimable])).toEqual([[0, 0], [1, 1]]);
     const claimed = positionsFor({ marketAddress: "A", shares: [0n, 1_000_000n], costBasis: 0n, claimed: true }, resolved);
     expect(claimed[0]).toMatchObject({ currentValue: 0, claimable: 0 });
+  });
+});
+
+describe("portfolio settled positions", () => {
+  const resolved = { slug: "m", question: "Q", labels: ["Yes", "No"], status: "resolved" as const, winningOutcome: 1, prices: [0.2, 0.8] };
+
+  it("marks resolved rows as won or lost and records whether they were claimed", () => {
+    const open = positionsFor(
+      { marketAddress: "A", shares: [1_000_000n, 0n], costBasis: 500_000n, claimed: false },
+      { ...resolved, status: "open", winningOutcome: null },
+    );
+    expect(open[0]).toMatchObject({ won: null, claimed: false });
+    const rows = positionsFor({ marketAddress: "A", shares: [3_000_000n, 1_000_000n], costBasis: 2_000_000n, claimed: true }, resolved);
+    expect(rows.map((r) => [r.outcomeLabel, r.won, r.claimed])).toEqual([
+      ["Yes", false, true],
+      ["No", true, true],
+    ]);
+  });
+
+  it("keeps open, awaiting and unclaimed winners active and moves the rest to settled", () => {
+    const base = { marketSlug: "m", question: "Q", outcome: 0, outcomeLabel: "Yes", shares: 1, costBasis: 0.5, currentValue: 0, claimable: 0, claimed: false };
+    const openRow = { ...base, marketSlug: "open", status: "open" as const, won: null, currentValue: 0.6 };
+    const awaiting = { ...base, marketSlug: "closed", status: "closed" as const, won: null };
+    const toClaim = { ...base, marketSlug: "win", status: "resolved" as const, won: true, claimable: 1, currentValue: 1 };
+    const claimedWin = { ...base, marketSlug: "won", status: "resolved" as const, won: true, claimed: true };
+    const lost = { ...base, marketSlug: "lost", status: "resolved" as const, won: false };
+    const { active, settled } = splitPositions([openRow, awaiting, toClaim, claimedWin, lost]);
+    expect(active.map((p) => p.marketSlug)).toEqual(["open", "closed", "win"]);
+    expect(settled.map((p) => p.marketSlug)).toEqual(["won", "lost"]);
+  });
+});
+
+describe("portfolio history", () => {
+  const info = { slug: "subs-300", question: "Will submissions pass 300?", labels: ["Yes", "No"] };
+  const base = { signature: "s", event_index: 0, block_time: "2026-12-01T00:00:00Z", market_address: "A", wallet: "W", outcome: 1, shares: "2000000", amount: "1100000", q_after: ["0", "2000000"] };
+
+  it("keeps buys and sells with the market's question and outcome label", () => {
+    expect(historyItemFromRow({ ...base, side: "sell" }, info)).toMatchObject({
+      side: "sell",
+      marketSlug: "subs-300",
+      question: "Will submissions pass 300?",
+      outcomeLabel: "No",
+      shares: 2,
+      amount: 1.1,
+    });
+  });
+
+  it("includes claims as payouts", () => {
+    const claim = historyItemFromRow({ ...base, side: "claim", shares: "3000000", amount: "3000000", q_after: null }, info);
+    expect(claim).toMatchObject({ side: "claim", outcome: 1, outcomeLabel: "No", shares: 3, amount: 3, qAfter: [], timestamp: "2026-12-01T00:00:00Z" });
+  });
+
+  it("drops undated or unknown rows and falls back to the market address", () => {
+    expect(historyItemFromRow({ ...base, side: "claim", block_time: null }, info)).toBeNull();
+    expect(historyItemFromRow({ ...base, side: "mint" }, info)).toBeNull();
+    expect(historyItemFromRow({ ...base, side: "buy" }, undefined)).toMatchObject({ marketSlug: "A", question: "", outcomeLabel: "Outcome 2" });
   });
 });
 

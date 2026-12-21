@@ -52,9 +52,55 @@ export function positionsFor(input: PositionInput, market: MarketInfo): Portfoli
       costBasis,
       currentValue: resolved ? (won && !input.claimed ? shares : 0) : shares * (market.prices[outcome] ?? 0),
       claimable: won && !input.claimed ? shares : 0,
+      won: resolved ? won : null,
+      claimed: input.claimed,
     });
   });
   return out;
+}
+
+/**
+ * Active: still trading, awaiting a result, or a winner not yet claimed. Settled: resolved
+ * and done (claimed winners and losing outcomes), kept so a claim leaves a record.
+ */
+export function splitPositions<T extends Pick<PortfolioPosition, "status" | "shares" | "claimable">>(positions: T[]) {
+  const active: T[] = [];
+  const settled: T[] = [];
+  for (const p of positions) {
+    if (p.status === "resolved" && p.claimable === 0) settled.push(p);
+    else if (p.shares > 0) active.push(p);
+  }
+  return { active, settled };
+}
+
+/** One portfolio history row from the trades cache: a buy, a sell or a claim. */
+export function historyItemFromRow(
+  row: TradeRow,
+  info: Pick<MarketInfo, "slug" | "question" | "labels"> | undefined,
+): PortfolioHistoryItem | null {
+  const marketSlug = info?.slug ?? row.market_address;
+  const labels = {
+    question: info?.question ?? "",
+    outcomeLabel: info?.labels[row.outcome] ?? `Outcome ${row.outcome + 1}`,
+  };
+  if (row.side === "claim") {
+    if (!row.block_time) return null;
+    return {
+      signature: row.signature,
+      marketSlug,
+      wallet: row.wallet,
+      displayName: null,
+      outcome: row.outcome,
+      side: "claim",
+      shares: credits(row.shares),
+      amount: credits(row.amount),
+      qAfter: [],
+      timestamp: row.block_time,
+      ...labels,
+    };
+  }
+  const record = tradeFromRow(row, marketSlug, null);
+  return record ? { ...record, ...labels } : null;
 }
 
 function infoFromAccount(slug: string, m: MarketAccount): MarketInfo {
@@ -171,17 +217,12 @@ export const getPortfolio = cache(async function getPortfolio(wallet: string): P
       .from("trades")
       .select(TRADE_COLUMNS)
       .eq("wallet", wallet)
-      .in("side", ["buy", "sell"])
+      .in("side", ["buy", "sell", "claim"])
       .order("block_time", { ascending: false })
       .limit(100);
     const trades = (data ?? []) as TradeRow[];
     const tradeMarkets = await marketInfoFromCache(trades.map((t) => t.market_address));
-    history = trades.flatMap((t) => {
-      const info = tradeMarkets.get(t.market_address);
-      const record = tradeFromRow(t, info?.slug ?? t.market_address, null);
-      if (!record) return [];
-      return [{ ...record, question: info?.question ?? "", outcomeLabel: info?.labels[t.outcome] ?? `Outcome ${t.outcome + 1}` }];
-    });
+    history = trades.flatMap((t) => historyItemFromRow(t, tradeMarkets.get(t.market_address)) ?? []);
   }
 
   return { balance: credits(balance), positions: rows, history };

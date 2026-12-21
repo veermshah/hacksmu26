@@ -699,15 +699,33 @@ test("organizer runs an event, attendee trades and claims winnings", async ({ br
       await att.getByRole("banner").getByRole("link", { name: /^Balance [\d,.]+ credits/ }).click();
       await expect(att.getByRole("heading", { level: 1, name: "Portfolio" })).toBeVisible();
       const balanceStat = att.locator("dt", { hasText: /^Balance$/ }).locator("xpath=following-sibling::dd[1]");
+      const openPositions = att.getByRole("list", { name: "Open positions" });
+      const settled = att.getByRole("region", { name: /^Settled/ });
       await reloadUntil(att, async () => {
         const shown = parseCredits(await balanceStat.innerText({ timeout: 5_000 }));
         expect(Math.abs(shown - balance), "portfolio balance matches the top bar").toBeLessThan(0.02);
-        // The claimed market leaves the open positions; the Yes position stays.
-        await expect(att.getByRole("link", { name: new RegExp(escapeRegex(MARKET_1.question)) })).toHaveCount(0, { timeout: 5_000 });
-        await expect(att.getByRole("link", { name: new RegExp(escapeRegex(MARKET_2.question)) })).toBeVisible({ timeout: 5_000 });
+        // The claimed market moves from the open positions to "Settled"; the Yes position stays open.
+        await expect(openPositions.getByRole("link", { name: new RegExp(escapeRegex(MARKET_1.question)) })).toHaveCount(0, {
+          timeout: 5_000,
+        });
+        await expect(openPositions.getByRole("link", { name: new RegExp(escapeRegex(MARKET_2.question)) })).toBeVisible({
+          timeout: 5_000,
+        });
+        await expect(
+          settled.getByRole("link", {
+            name: new RegExp(`${escapeRegex(MARKET_1.question)}.*${escapeRegex(WINNER)}.*Won · claimed`),
+          }),
+        ).toBeVisible({ timeout: 5_000 });
       });
       expect(balance, "ends above the 1,000-credit grant after a winning call").toBeGreaterThan(1000);
-      await pause(att, 3000);
+      await pause(att, 2500);
+
+      await caption(att, "Attendee: the claim is in the history too");
+      await att.getByRole("navigation", { name: "Portfolio sections" }).getByRole("link", { name: /^History/ }).click();
+      await reloadUntil(att, async () => {
+        await expect(att.getByText(`Claimed winnings · ${WINNER} won`)).toBeVisible({ timeout: 5_000 });
+      });
+      await pause(att, 2500);
       await caption(att, null);
       await caption(org, null);
     });

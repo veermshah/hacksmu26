@@ -2,28 +2,56 @@
   "address": "5L1zpnbgDyqcWeqKXp3cBmxhZ3kkX9GmsuZuajSxwme5",
   "metadata": {
     "name": "hack_odds",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "spec": "0.1.0",
-    "description": "HackOdds Solana-first prediction market"
+    "description": "HackOdds: free-to-play LMSR prediction markets with in-program play credits"
   },
   "instructions": [
     {
-      "name": "buy_shares",
+      "name": "buy",
+      "docs": [
+        "Buys `shares` micro-shares of `outcome`, paying at most `max_cost` micro-credits."
+      ],
       "discriminator": [
-        40,
-        239,
-        138,
-        154,
-        8,
-        37,
-        106,
-        108
+        102,
+        6,
+        61,
+        18,
+        1,
+        218,
+        235,
+        234
       ],
       "accounts": [
         {
-          "name": "user",
+          "name": "payer",
           "writable": true,
           "signer": true
+        },
+        {
+          "name": "user",
+          "signer": true
+        },
+        {
+          "name": "user_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  117,
+                  115,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
         },
         {
           "name": "market",
@@ -43,129 +71,109 @@
               },
               {
                 "kind": "account",
-                "path": "market.market_slug_hash",
+                "path": "market.slug_hash",
                 "account": "Market"
               }
             ]
           }
         },
         {
-          "name": "outcome",
-          "writable": true
-        },
-        {
-          "name": "vault_state",
+          "name": "position",
           "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  118,
-                  97,
-                  117,
-                  108,
-                  116,
-                  95,
+                  112,
+                  111,
                   115,
+                  105,
                   116,
-                  97,
-                  116,
-                  101
+                  105,
+                  111,
+                  110
                 ]
               },
               {
                 "kind": "account",
                 "path": "market"
-              }
-            ]
-          }
-        },
-        {
-          "name": "position",
-          "writable": true
-        },
-        {
-          "name": "user_token_account",
-          "writable": true
-        },
-        {
-          "name": "vault_token_account",
-          "writable": true
-        },
-        {
-          "name": "vault_authority",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  118,
-                  97,
-                  117,
-                  108,
-                  116,
-                  95,
-                  97,
-                  117,
-                  116,
-                  104
-                ]
               },
               {
                 "kind": "account",
-                "path": "market"
+                "path": "user"
               }
             ]
           }
-        },
-        {
-          "name": "mint"
         },
         {
           "name": "system_program",
           "address": "11111111111111111111111111111111"
-        },
-        {
-          "name": "token_program",
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
-        },
-        {
-          "name": "associated_token_program",
-          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
-        },
-        {
-          "name": "rent",
-          "address": "SysvarRent111111111111111111111111111111111"
         }
       ],
       "args": [
         {
-          "name": "amount_in",
+          "name": "outcome",
+          "type": "u8"
+        },
+        {
+          "name": "shares",
+          "type": "u64"
+        },
+        {
+          "name": "max_cost",
           "type": "u64"
         }
       ]
     },
     {
-      "name": "claim_payout",
+      "name": "claim",
+      "docs": [
+        "Pays one credit per winning share into the user's balance."
+      ],
       "discriminator": [
-        127,
-        240,
-        132,
         62,
-        227,
         198,
-        146,
-        133
+        214,
+        193,
+        213,
+        159,
+        108,
+        210
       ],
       "accounts": [
         {
-          "name": "user",
-          "writable": true,
+          "name": "payer",
           "signer": true
         },
         {
+          "name": "user",
+          "signer": true
+        },
+        {
+          "name": "user_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  117,
+                  115,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
+        },
+        {
           "name": "market",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -181,90 +189,49 @@
               },
               {
                 "kind": "account",
-                "path": "market.market_slug_hash",
+                "path": "market.slug_hash",
                 "account": "Market"
               }
             ]
           }
         },
         {
-          "name": "vault_state",
+          "name": "position",
           "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  118,
-                  97,
-                  117,
-                  108,
-                  116,
-                  95,
+                  112,
+                  111,
                   115,
+                  105,
                   116,
-                  97,
-                  116,
-                  101
+                  105,
+                  111,
+                  110
                 ]
               },
               {
                 "kind": "account",
                 "path": "market"
-              }
-            ]
-          }
-        },
-        {
-          "name": "position",
-          "writable": true
-        },
-        {
-          "name": "user_token_account",
-          "writable": true
-        },
-        {
-          "name": "vault_token_account",
-          "writable": true
-        },
-        {
-          "name": "vault_authority",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  118,
-                  97,
-                  117,
-                  108,
-                  116,
-                  95,
-                  97,
-                  117,
-                  116,
-                  104
-                ]
               },
               {
                 "kind": "account",
-                "path": "market"
+                "path": "user"
               }
             ]
           }
-        },
-        {
-          "name": "mint"
-        },
-        {
-          "name": "token_program",
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
         }
       ],
       "args": []
     },
     {
       "name": "close_market",
+      "docs": [
+        "Creator or admin any time; anyone once close_time has passed."
+      ],
       "discriminator": [
         88,
         154,
@@ -277,11 +244,15 @@
       ],
       "accounts": [
         {
+          "name": "payer",
+          "signer": true
+        },
+        {
           "name": "authority",
-          "signer": true,
-          "relations": [
-            "market"
-          ]
+          "docs": [
+            "Creator or admin, or anyone after close_time."
+          ],
+          "signer": true
         },
         {
           "name": "config",
@@ -319,7 +290,7 @@
               },
               {
                 "kind": "account",
-                "path": "market.market_slug_hash",
+                "path": "market.slug_hash",
                 "account": "Market"
               }
             ]
@@ -329,25 +300,77 @@
       "args": []
     },
     {
-      "name": "initialize_market",
+      "name": "create_market",
       "discriminator": [
-        35,
-        35,
-        189,
-        193,
-        155,
-        48,
-        170,
-        203
+        103,
+        226,
+        97,
+        235,
+        200,
+        188,
+        251,
+        254
       ],
       "accounts": [
         {
-          "name": "authority",
+          "name": "payer",
           "writable": true,
           "signer": true
         },
         {
-          "name": "mint"
+          "name": "creator",
+          "docs": [
+            "Admin, or a wallet with an active Organizer account."
+          ],
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "organizer",
+          "docs": [
+            "The creator's Organizer PDA, or null when the creator is the admin."
+          ],
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  114,
+                  103,
+                  97,
+                  110,
+                  105,
+                  122,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "creator"
+              }
+            ]
+          }
         },
         {
           "name": "market",
@@ -367,151 +390,7 @@
               },
               {
                 "kind": "arg",
-                "path": "params.market_slug_hash"
-              }
-            ]
-          }
-        },
-        {
-          "name": "vault_authority",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  118,
-                  97,
-                  117,
-                  108,
-                  116,
-                  95,
-                  97,
-                  117,
-                  116,
-                  104
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "market"
-              }
-            ]
-          }
-        },
-        {
-          "name": "vault_token_account",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "account",
-                "path": "vault_authority"
-              },
-              {
-                "kind": "const",
-                "value": [
-                  6,
-                  221,
-                  246,
-                  225,
-                  215,
-                  101,
-                  161,
-                  147,
-                  217,
-                  203,
-                  225,
-                  70,
-                  206,
-                  235,
-                  121,
-                  172,
-                  28,
-                  180,
-                  133,
-                  237,
-                  95,
-                  91,
-                  55,
-                  145,
-                  58,
-                  140,
-                  245,
-                  133,
-                  126,
-                  255,
-                  0,
-                  169
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "mint"
-              }
-            ],
-            "program": {
-              "kind": "const",
-              "value": [
-                140,
-                151,
-                37,
-                143,
-                78,
-                36,
-                137,
-                241,
-                187,
-                61,
-                16,
-                41,
-                20,
-                142,
-                13,
-                131,
-                11,
-                90,
-                19,
-                153,
-                218,
-                255,
-                16,
-                132,
-                4,
-                142,
-                123,
-                216,
-                219,
-                233,
-                248,
-                89
-              ]
-            }
-          }
-        },
-        {
-          "name": "vault_state",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  118,
-                  97,
-                  117,
-                  108,
-                  116,
-                  95,
-                  115,
-                  116,
-                  97,
-                  116,
-                  101
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "market"
+                "path": "slug_hash"
               }
             ]
           }
@@ -519,75 +398,97 @@
         {
           "name": "system_program",
           "address": "11111111111111111111111111111111"
-        },
-        {
-          "name": "token_program",
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
-        },
-        {
-          "name": "associated_token_program",
-          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
         }
       ],
       "args": [
         {
-          "name": "params",
+          "name": "slug_hash",
           "type": {
-            "defined": {
-              "name": "InitializeMarketParams"
-            }
+            "array": [
+              "u8",
+              32
+            ]
           }
+        },
+        {
+          "name": "question",
+          "type": "string"
+        },
+        {
+          "name": "outcome_labels",
+          "type": {
+            "vec": "string"
+          }
+        },
+        {
+          "name": "liquidity_b",
+          "type": "u64"
+        },
+        {
+          "name": "close_time",
+          "type": "i64"
         }
       ]
     },
     {
-      "name": "initialize_outcomes",
+      "name": "initialize_config",
+      "docs": [
+        "One-time setup. The signer must be this program's upgrade authority."
+      ],
       "discriminator": [
-        83,
-        225,
-        87,
-        255,
+        208,
+        127,
+        21,
         1,
+        194,
         190,
-        186,
-        68
+        196,
+        70
       ],
       "accounts": [
         {
-          "name": "authority",
+          "name": "payer",
           "writable": true,
-          "signer": true,
-          "relations": [
-            "market"
-          ]
+          "signer": true
         },
         {
-          "name": "market",
+          "name": "authority",
+          "docs": [
+            "Must be the program's upgrade authority."
+          ],
+          "signer": true
+        },
+        {
+          "name": "config",
           "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  109,
-                  97,
-                  114,
-                  107,
-                  101,
-                  116
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
                 ]
-              },
-              {
-                "kind": "account",
-                "path": "market.market_slug_hash",
-                "account": "Market"
               }
             ]
           }
         },
         {
-          "name": "outcome",
-          "writable": true
+          "name": "program",
+          "docs": [
+            "This program. Its ProgramData address is checked in the handler."
+          ],
+          "address": "5L1zpnbgDyqcWeqKXp3cBmxhZ3kkX9GmsuZuajSxwme5"
+        },
+        {
+          "name": "program_data",
+          "docs": [
+            "This program's ProgramData; its upgrade authority must be `authority`."
+          ]
         },
         {
           "name": "system_program",
@@ -596,17 +497,92 @@
       ],
       "args": [
         {
-          "name": "params",
-          "type": {
-            "defined": {
-              "name": "InitializeOutcomeParams"
-            }
-          }
+          "name": "signup_grant",
+          "type": "u64"
+        },
+        {
+          "name": "max_liquidity_b",
+          "type": "u64"
         }
       ]
     },
     {
+      "name": "register_user",
+      "docs": [
+        "Creates the signer's UserAccount and credits the signup grant, once."
+      ],
+      "discriminator": [
+        2,
+        241,
+        150,
+        223,
+        99,
+        214,
+        116,
+        97
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "user",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "user_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  117,
+                  115,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "resolve_market",
+      "docs": [
+        "Creator or admin, once the market is Closed."
+      ],
       "discriminator": [
         155,
         23,
@@ -619,11 +595,15 @@
       ],
       "accounts": [
         {
+          "name": "payer",
+          "signer": true
+        },
+        {
           "name": "authority",
-          "signer": true,
-          "relations": [
-            "market"
-          ]
+          "docs": [
+            "Creator or admin."
+          ],
+          "signer": true
         },
         {
           "name": "config",
@@ -661,7 +641,7 @@
               },
               {
                 "kind": "account",
-                "path": "market.market_slug_hash",
+                "path": "market.slug_hash",
                 "account": "Market"
               }
             ]
@@ -670,31 +650,59 @@
       ],
       "args": [
         {
-          "name": "winning_outcome_index",
+          "name": "winning_outcome",
           "type": "u8"
         }
       ]
     },
     {
-      "name": "sell_shares",
+      "name": "sell",
+      "docs": [
+        "Sells `shares` micro-shares of `outcome`, receiving at least `min_proceeds` micro-credits."
+      ],
       "discriminator": [
-        184,
+        51,
+        230,
+        133,
         164,
-        169,
-        16,
-        231,
-        158,
-        199,
-        196
+        1,
+        127,
+        131,
+        173
       ],
       "accounts": [
         {
-          "name": "user",
-          "writable": true,
+          "name": "payer",
           "signer": true
         },
         {
+          "name": "user",
+          "signer": true
+        },
+        {
+          "name": "user_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  117,
+                  115,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
+        },
+        {
           "name": "market",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -710,94 +718,141 @@
               },
               {
                 "kind": "account",
-                "path": "market.market_slug_hash",
+                "path": "market.slug_hash",
                 "account": "Market"
               }
             ]
           }
         },
         {
-          "name": "outcome",
-          "writable": true
-        },
-        {
-          "name": "vault_state",
+          "name": "position",
           "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  118,
-                  97,
-                  117,
-                  108,
-                  116,
-                  95,
+                  112,
+                  111,
                   115,
+                  105,
                   116,
-                  97,
-                  116,
-                  101
+                  105,
+                  111,
+                  110
                 ]
               },
               {
                 "kind": "account",
                 "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "user"
               }
             ]
           }
+        }
+      ],
+      "args": [
+        {
+          "name": "outcome",
+          "type": "u8"
         },
         {
-          "name": "position",
-          "writable": true
+          "name": "shares",
+          "type": "u64"
         },
         {
-          "name": "user_token_account",
-          "writable": true
+          "name": "min_proceeds",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "set_organizer",
+      "docs": [
+        "Admin only. Approves (active = true) or suspends an organizer wallet."
+      ],
+      "discriminator": [
+        168,
+        125,
+        62,
+        199,
+        50,
+        6,
+        128,
+        198
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
         },
         {
-          "name": "vault_token_account",
-          "writable": true
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
         },
         {
-          "name": "vault_authority",
+          "name": "config",
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  118,
-                  97,
-                  117,
-                  108,
-                  116,
-                  95,
-                  97,
-                  117,
-                  116,
-                  104
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
                 ]
-              },
-              {
-                "kind": "account",
-                "path": "market"
               }
             ]
           }
         },
         {
-          "name": "mint"
+          "name": "organizer_authority"
         },
         {
-          "name": "token_program",
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+          "name": "organizer",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  114,
+                  103,
+                  97,
+                  110,
+                  105,
+                  122,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "organizer_authority"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
         {
-          "name": "shares_in",
-          "type": "u64"
+          "name": "active",
+          "type": "bool"
         }
       ]
     }
@@ -830,16 +885,16 @@
       ]
     },
     {
-      "name": "Outcome",
+      "name": "Organizer",
       "discriminator": [
-        131,
-        46,
-        145,
-        156,
-        166,
+        73,
+        247,
+        138,
+        243,
         15,
-        46,
-        131
+        237,
+        84,
+        136
       ]
     },
     {
@@ -856,20 +911,33 @@
       ]
     },
     {
-      "name": "VaultState",
+      "name": "UserAccount",
       "discriminator": [
-        228,
-        196,
-        82,
-        165,
-        98,
-        210,
-        235,
-        152
+        211,
+        33,
+        136,
+        16,
+        186,
+        110,
+        242,
+        127
       ]
     }
   ],
   "events": [
+    {
+      "name": "Claimed",
+      "discriminator": [
+        217,
+        192,
+        123,
+        72,
+        108,
+        150,
+        248,
+        33
+      ]
+    },
     {
       "name": "MarketClosed",
       "discriminator": [
@@ -884,16 +952,16 @@
       ]
     },
     {
-      "name": "MarketInitialized",
+      "name": "MarketCreated",
       "discriminator": [
-        134,
-        160,
-        122,
-        87,
-        50,
-        3,
-        255,
-        81
+        88,
+        184,
+        130,
+        231,
+        226,
+        84,
+        6,
+        58
       ]
     },
     {
@@ -910,55 +978,29 @@
       ]
     },
     {
-      "name": "OutcomeInitialized",
+      "name": "Traded",
       "discriminator": [
-        60,
-        231,
-        180,
-        116,
-        94,
-        64,
-        240,
-        173
+        225,
+        202,
+        73,
+        175,
+        147,
+        43,
+        160,
+        150
       ]
     },
     {
-      "name": "PayoutClaimed",
+      "name": "UserRegistered",
       "discriminator": [
+        21,
+        42,
+        216,
+        163,
+        99,
+        51,
         200,
-        39,
-        105,
-        112,
-        116,
-        63,
-        58,
-        149
-      ]
-    },
-    {
-      "name": "SharesBought",
-      "discriminator": [
-        240,
-        98,
-        69,
-        10,
-        253,
-        234,
-        226,
-        65
-      ]
-    },
-    {
-      "name": "SharesSold",
-      "discriminator": [
-        35,
-        231,
-        5,
-        53,
-        228,
-        158,
-        113,
-        251
+        222
       ]
     }
   ],
@@ -966,115 +1008,127 @@
     {
       "code": 6000,
       "name": "Unauthorized",
-      "msg": "Unauthorized"
+      "msg": "Signer is not allowed to do this"
     },
     {
       "code": 6001,
-      "name": "InvalidCloseTime",
-      "msg": "Invalid close time"
+      "name": "InvalidOutcome",
+      "msg": "Outcome index is out of range"
     },
     {
       "code": 6002,
-      "name": "InvalidQuestion",
-      "msg": "Invalid question"
+      "name": "InvalidOutcomeCount",
+      "msg": "A market needs between 2 and 8 outcomes"
     },
     {
       "code": 6003,
       "name": "QuestionTooLong",
-      "msg": "Question exceeds max length"
+      "msg": "Question is longer than 160 bytes"
     },
     {
       "code": 6004,
-      "name": "MarketTypeTooLong",
-      "msg": "Market type exceeds max length"
+      "name": "LabelTooLong",
+      "msg": "Outcome label is longer than 32 bytes"
     },
     {
       "code": 6005,
-      "name": "InvalidOutcomeCount",
-      "msg": "Invalid outcome count"
+      "name": "LiquidityTooHigh",
+      "msg": "Liquidity parameter b is above the configured maximum"
     },
     {
       "code": 6006,
-      "name": "InvalidOutcomeIndex",
-      "msg": "Invalid outcome index"
+      "name": "InvalidCloseTime",
+      "msg": "Close time must be in the future"
     },
     {
       "code": 6007,
-      "name": "InvalidOutcomeLabel",
-      "msg": "Invalid outcome label"
-    },
-    {
-      "code": 6008,
-      "name": "OutcomeLabelTooLong",
-      "msg": "Outcome label exceeds max length"
-    },
-    {
-      "code": 6009,
       "name": "MarketNotOpen",
       "msg": "Market is not open"
     },
     {
-      "code": 6010,
-      "name": "MarketClosed",
-      "msg": "Market is closed for trading"
+      "code": 6008,
+      "name": "MarketClosedForTrading",
+      "msg": "Market is past its close time"
     },
     {
-      "code": 6011,
+      "code": 6009,
+      "name": "MarketNotClosed",
+      "msg": "Market is not closed"
+    },
+    {
+      "code": 6010,
       "name": "MarketNotResolved",
       "msg": "Market is not resolved"
     },
     {
-      "code": 6012,
-      "name": "InvalidMarketState",
-      "msg": "Invalid market state"
-    },
-    {
-      "code": 6013,
-      "name": "InvalidAmount",
-      "msg": "Invalid trade amount"
-    },
-    {
-      "code": 6014,
-      "name": "TradeTooSmall",
-      "msg": "Trade too small for current price"
-    },
-    {
-      "code": 6015,
-      "name": "InsufficientShares",
-      "msg": "Insufficient shares"
-    },
-    {
-      "code": 6016,
+      "code": 6011,
       "name": "AlreadyClaimed",
       "msg": "Position already claimed"
     },
     {
+      "code": 6012,
+      "name": "NothingToClaim",
+      "msg": "Position holds no winning shares"
+    },
+    {
+      "code": 6013,
+      "name": "InsufficientBalance",
+      "msg": "Not enough credits"
+    },
+    {
+      "code": 6014,
+      "name": "InsufficientShares",
+      "msg": "Not enough shares"
+    },
+    {
+      "code": 6015,
+      "name": "SlippageExceeded",
+      "msg": "Price moved past the slippage limit"
+    },
+    {
+      "code": 6016,
+      "name": "ZeroAmount",
+      "msg": "Amount must be greater than zero"
+    },
+    {
       "code": 6017,
-      "name": "NotWinningPosition",
-      "msg": "Position is not for the winning outcome"
+      "name": "MathOverflow",
+      "msg": "Math overflow"
     },
     {
       "code": 6018,
-      "name": "NoClaimableShares",
-      "msg": "No claimable shares"
-    },
-    {
-      "code": 6019,
-      "name": "InvalidVaultState",
-      "msg": "Invalid vault state"
-    },
-    {
-      "code": 6020,
-      "name": "InvalidMint",
-      "msg": "Invalid mint"
-    },
-    {
-      "code": 6021,
-      "name": "MathOverflow",
-      "msg": "Math overflow"
+      "name": "PoolInvariant",
+      "msg": "Trade would leave the pool unable to pay every winning share"
     }
   ],
   "types": [
+    {
+      "name": "Claimed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "outcome",
+            "type": "u8"
+          },
+          {
+            "name": "payout",
+            "docs": [
+              "Micro-credits paid out (one per winning micro-share)."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
     {
       "name": "Config",
       "type": {
@@ -1085,57 +1139,33 @@
             "type": "pubkey"
           },
           {
+            "name": "signup_grant",
+            "docs": [
+              "Micro-credits given once to each new user."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "max_liquidity_b",
+            "docs": [
+              "Largest liquidity parameter b (micro-credits) a market may use."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "total_subsidy",
+            "docs": [
+              "Sum of all market subsidies (play money created by the program)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "total_users",
+            "type": "u64"
+          },
+          {
             "name": "bump",
             "type": "u8"
-          }
-        ]
-      }
-    },
-    {
-      "name": "InitializeMarketParams",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "market_slug_hash",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "question",
-            "type": "string"
-          },
-          {
-            "name": "market_type",
-            "type": "string"
-          },
-          {
-            "name": "close_time",
-            "type": "i64"
-          },
-          {
-            "name": "outcome_count",
-            "type": "u8"
-          }
-        ]
-      }
-    },
-    {
-      "name": "InitializeOutcomeParams",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "outcome_index",
-            "type": "u8"
-          },
-          {
-            "name": "label",
-            "type": "string"
           }
         ]
       }
@@ -1146,11 +1176,11 @@
         "kind": "struct",
         "fields": [
           {
-            "name": "authority",
+            "name": "creator",
             "type": "pubkey"
           },
           {
-            "name": "market_slug_hash",
+            "name": "slug_hash",
             "type": {
               "array": [
                 "u8",
@@ -1163,8 +1193,45 @@
             "type": "string"
           },
           {
-            "name": "market_type",
-            "type": "string"
+            "name": "outcome_labels",
+            "type": {
+              "vec": "string"
+            }
+          },
+          {
+            "name": "liquidity_b",
+            "docs": [
+              "LMSR liquidity parameter, micro-credits."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "q",
+            "docs": [
+              "Outstanding micro-shares per outcome. After resolution, `q[winning]`",
+              "counts winning shares not yet claimed (claims subtract from it)."
+            ],
+            "type": {
+              "vec": "u64"
+            }
+          },
+          {
+            "name": "pool",
+            "docs": [
+              "Micro-credits held for payouts."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "subsidy",
+            "docs": [
+              "Micro-credits the house put in at creation: ceil(b * ln n)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "total_volume",
+            "type": "u64"
           },
           {
             "name": "close_time",
@@ -1179,30 +1246,24 @@
             }
           },
           {
-            "name": "outcome_count",
-            "type": "u8"
-          },
-          {
-            "name": "winning_outcome_index",
+            "name": "winning_outcome",
             "type": {
               "option": "u8"
             }
           },
           {
-            "name": "total_volume",
-            "type": "u64"
+            "name": "created_at",
+            "type": "i64"
           },
           {
-            "name": "mint",
-            "type": "pubkey"
+            "name": "resolved_at",
+            "type": {
+              "option": "i64"
+            }
           },
           {
             "name": "bump",
             "type": "u8"
-          },
-          {
-            "name": "created_at",
-            "type": "i64"
           }
         ]
       }
@@ -1217,7 +1278,7 @@
             "type": "pubkey"
           },
           {
-            "name": "authority",
+            "name": "closed_by",
             "type": "pubkey"
           },
           {
@@ -1228,7 +1289,7 @@
       }
     },
     {
-      "name": "MarketInitialized",
+      "name": "MarketCreated",
       "type": {
         "kind": "struct",
         "fields": [
@@ -1237,20 +1298,39 @@
             "type": "pubkey"
           },
           {
-            "name": "authority",
+            "name": "creator",
             "type": "pubkey"
           },
           {
-            "name": "mint",
-            "type": "pubkey"
+            "name": "slug_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "question",
+            "type": "string"
+          },
+          {
+            "name": "outcome_labels",
+            "type": {
+              "vec": "string"
+            }
+          },
+          {
+            "name": "liquidity_b",
+            "type": "u64"
+          },
+          {
+            "name": "subsidy",
+            "type": "u64"
           },
           {
             "name": "close_time",
             "type": "i64"
-          },
-          {
-            "name": "outcome_count",
-            "type": "u8"
           }
         ]
       }
@@ -1265,11 +1345,11 @@
             "type": "pubkey"
           },
           {
-            "name": "authority",
+            "name": "resolved_by",
             "type": "pubkey"
           },
           {
-            "name": "winning_outcome_index",
+            "name": "winning_outcome",
             "type": "u8"
           },
           {
@@ -1297,81 +1377,25 @@
       }
     },
     {
-      "name": "Outcome",
+      "name": "Organizer",
       "type": {
         "kind": "struct",
         "fields": [
           {
-            "name": "market",
+            "name": "authority",
             "type": "pubkey"
           },
           {
-            "name": "outcome_index",
-            "type": "u8"
+            "name": "approved_by",
+            "type": "pubkey"
           },
           {
-            "name": "label",
-            "type": "string"
-          },
-          {
-            "name": "total_shares",
-            "type": "u64"
-          },
-          {
-            "name": "total_volume",
-            "type": "u64"
+            "name": "active",
+            "type": "bool"
           },
           {
             "name": "bump",
             "type": "u8"
-          }
-        ]
-      }
-    },
-    {
-      "name": "OutcomeInitialized",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "market",
-            "type": "pubkey"
-          },
-          {
-            "name": "outcome",
-            "type": "pubkey"
-          },
-          {
-            "name": "outcome_index",
-            "type": "u8"
-          },
-          {
-            "name": "label",
-            "type": "string"
-          }
-        ]
-      }
-    },
-    {
-      "name": "PayoutClaimed",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "market",
-            "type": "pubkey"
-          },
-          {
-            "name": "user",
-            "type": "pubkey"
-          },
-          {
-            "name": "outcome_index",
-            "type": "u8"
-          },
-          {
-            "name": "payout_amount",
-            "type": "u64"
           }
         ]
       }
@@ -1382,23 +1406,27 @@
         "kind": "struct",
         "fields": [
           {
-            "name": "user",
-            "type": "pubkey"
-          },
-          {
             "name": "market",
             "type": "pubkey"
           },
           {
-            "name": "outcome_index",
-            "type": "u8"
+            "name": "owner",
+            "type": "pubkey"
           },
           {
             "name": "shares",
-            "type": "u64"
+            "docs": [
+              "Micro-shares held per outcome."
+            ],
+            "type": {
+              "vec": "u64"
+            }
           },
           {
-            "name": "average_cost",
+            "name": "cost_basis",
+            "docs": [
+              "Net micro-credits put into this market (buys minus sells, floored at 0)."
+            ],
             "type": "u64"
           },
           {
@@ -1413,16 +1441,26 @@
       }
     },
     {
-      "name": "SharesBought",
+      "name": "TradeSide",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Buy"
+          },
+          {
+            "name": "Sell"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Traded",
       "type": {
         "kind": "struct",
         "fields": [
           {
             "name": "market",
-            "type": "pubkey"
-          },
-          {
-            "name": "outcome",
             "type": "pubkey"
           },
           {
@@ -1430,80 +1468,101 @@
             "type": "pubkey"
           },
           {
-            "name": "amount_in",
-            "type": "u64"
-          },
-          {
-            "name": "shares_out",
-            "type": "u64"
-          },
-          {
-            "name": "price_bps",
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "SharesSold",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "market",
-            "type": "pubkey"
-          },
-          {
             "name": "outcome",
-            "type": "pubkey"
-          },
-          {
-            "name": "user",
-            "type": "pubkey"
-          },
-          {
-            "name": "shares_in",
-            "type": "u64"
-          },
-          {
-            "name": "amount_out",
-            "type": "u64"
-          },
-          {
-            "name": "price_bps",
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "VaultState",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "market",
-            "type": "pubkey"
-          },
-          {
-            "name": "mint",
-            "type": "pubkey"
-          },
-          {
-            "name": "vault_authority",
-            "type": "pubkey"
-          },
-          {
-            "name": "vault_token_account",
-            "type": "pubkey"
-          },
-          {
-            "name": "vault_authority_bump",
             "type": "u8"
+          },
+          {
+            "name": "side",
+            "type": {
+              "defined": {
+                "name": "TradeSide"
+              }
+            }
+          },
+          {
+            "name": "shares",
+            "docs": [
+              "Micro-shares bought or sold."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "docs": [
+              "Micro-credits paid (buy) or received (sell)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "q_after",
+            "type": {
+              "vec": "u64"
+            }
+          },
+          {
+            "name": "pool_after",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "UserAccount",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "balance",
+            "docs": [
+              "Micro-credits. Only this program moves them; there is no transfer."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "total_volume",
+            "docs": [
+              "Micro-credits paid and received across all trades."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "realized_pnl",
+            "docs": [
+              "Net credit flow from trading: -cost on buy, +proceeds on sell, +payout on claim."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "created_at",
+            "type": "i64"
           },
           {
             "name": "bump",
             "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "UserRegistered",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "grant",
+            "type": "u64"
+          },
+          {
+            "name": "total_users",
+            "type": "u64"
           }
         ]
       }

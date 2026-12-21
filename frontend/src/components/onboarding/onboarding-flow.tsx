@@ -1,9 +1,21 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, Coins, Gavel, LineChart, Mail, Sparkles, UserRound, Wallet } from "lucide-react";
+import {
+    ArrowLeft,
+    ArrowRight,
+    CircleAlert,
+    Coins,
+    Gavel,
+    LineChart,
+    LoaderCircle,
+    Mail,
+    Sparkles,
+    UserRound,
+    Wallet,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LogoMark } from "@/components/ui/logo";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -13,6 +25,7 @@ import { useAppSession } from "@/components/session/use-app-session";
 import { cn } from "@/lib/utils";
 
 const ONBOARDED_KEY = "hackodds-onboarded";
+/** Only for the pre-sign-in pitch; the grant screen shows the real on-chain balance. */
 const DEFAULT_GRANT = 1_000;
 
 const STEPS = [
@@ -94,11 +107,34 @@ export function OnboardingFlow({ next }: { next: string }) {
     const firstRender = useRef(true);
 
     // Once signed in: returning players go straight back, new players see how it works.
+    // (A returning player whose wallet isn't registered gets the app-wide grant prompt.)
     useEffect(() => {
         if (stage !== "signin" || session.status !== "authenticated") return;
         if (readOnboarded()) router.replace(next);
         else setStage(0);
     }, [session.status, stage, next, router]);
+
+    // New players: register the wallet (gasless) while they read how it works, so the
+    // signup grant is really in their balance by the time the grant screen shows it.
+    const [claimError, setClaimError] = useState<string | null>(null);
+    const claimedFor = useRef<string | null>(null);
+    const { claimSignupGrant } = session;
+    const grantStatus = session.signupGrant.status;
+    const runClaim = useCallback(() => {
+        claimSignupGrant().catch((error: unknown) => {
+            setClaimError(error instanceof Error ? error.message : "Please try again.");
+        });
+    }, [claimSignupGrant]);
+    function retryClaim() {
+        setClaimError(null);
+        runClaim();
+    }
+    useEffect(() => {
+        if (stage === "signin" || !session.wallet || grantStatus !== "unregistered") return;
+        if (claimedFor.current === session.wallet) return;
+        claimedFor.current = session.wallet;
+        runClaim();
+    }, [stage, session.wallet, grantStatus, runClaim]);
 
     useEffect(() => {
         if (firstRender.current) {
@@ -217,18 +253,60 @@ export function OnboardingFlow({ next }: { next: string }) {
     }
 
     if (stage === "grant") {
-        const grant = session.balance ?? DEFAULT_GRANT;
+        const failed = session.signupGrant.status === "error" || claimError !== null;
+        const ready = session.signupGrant.status === "registered" && session.balance !== null;
+        if (failed) {
+            return (
+                <div className="text-center">
+                    <span className="mx-auto mb-6 grid size-20 place-items-center rounded-3xl bg-no-soft text-no">
+                        <CircleAlert className="size-10" aria-hidden />
+                    </span>
+                    <h1 ref={headingRef} tabIndex={-1} className="font-display text-3xl font-bold tracking-tight focus:outline-none">
+                        Your free credits didn’t land yet
+                    </h1>
+                    <p className="mx-auto mt-2 max-w-sm text-muted" role="alert">
+                        {session.signupGrant.error ?? claimError}
+                    </p>
+                    <Button block size="lg" className="mt-8" onClick={retryClaim}>
+                        Try again
+                    </Button>
+                    <Button block size="lg" variant="secondary" className="mt-3" onClick={finish}>
+                        Continue for now
+                    </Button>
+                    <p className="mx-auto mt-3 max-w-sm text-xs text-muted">
+                        If you continue, the grant is added with your first trade.
+                    </p>
+                </div>
+            );
+        }
+        if (!ready) {
+            return (
+                <div className="text-center" role="status" aria-live="polite">
+                    <span className="mx-auto mb-6 grid size-20 place-items-center rounded-3xl bg-accent-soft text-accent-ink">
+                        <LoaderCircle className="size-10 animate-spin motion-reduce:animate-none" aria-hidden />
+                    </span>
+                    <h1 ref={headingRef} tabIndex={-1} className="font-display text-3xl font-bold tracking-tight focus:outline-none">
+                        Adding your free credits…
+                    </h1>
+                    <p className="mx-auto mt-2 max-w-sm text-muted">
+                        Setting up your account on Solana devnet. This takes a few seconds and costs you nothing.
+                    </p>
+                </div>
+            );
+        }
         return (
             <div className="text-center">
                 <span className="mx-auto mb-6 grid size-20 place-items-center rounded-3xl bg-accent text-accent-fg animate-rise">
                     <Coins className="size-10" aria-hidden />
                 </span>
                 <h1 ref={headingRef} tabIndex={-1} className="font-display text-3xl font-bold tracking-tight focus:outline-none">
-                    <span className="tabular">{formatCredits(grant)}</span> credits are yours
+                    <span className="tabular">{formatCredits(session.balance ?? 0)}</span> credits are yours
                 </h1>
                 <p className="mx-auto mt-2 max-w-sm text-muted">
-                    Your one-time signup grant is in your balance. Credits are play money: they can’t be bought, sold,
-                    transferred or cashed out.
+                    {claimedFor.current === session.wallet
+                        ? "Your one-time signup grant is in your balance."
+                        : "That’s your balance: this wallet already got its signup grant."}{" "}
+                    Credits are play money: they can’t be bought, sold, transferred or cashed out.
                 </p>
                 <Button block size="lg" className="mt-8" onClick={finish}>
                     Start predicting

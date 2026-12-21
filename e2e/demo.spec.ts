@@ -496,9 +496,21 @@ test("organizer runs an event, attendee trades and claims winnings", async ({ br
       await pause(att, 1500);
       await att.getByRole("button", { name: "Got it" }).click();
 
+      // Onboarding registers the wallet on chain (gasless) while the walkthrough shows, then
+      // shows the grant read back from the chain. It may still be confirming here.
       await caption(att, "Attendee: 1,000 free credits (play money only)");
-      await expect(att.getByRole("heading", { name: /credits are yours/ })).toBeVisible();
-      await expect(att.getByRole("heading", { name: /credits are yours/ })).toContainText("1,000");
+      const grantHeading = att.getByRole("heading", { name: /credits are yours/ });
+      const grantFailed = att.getByRole("heading", { name: "Your free credits didn’t land yet" });
+      await timeline.fastForward(att, async () => {
+        await expect(grantHeading.or(grantFailed), "signup grant: waiting for registration").toBeVisible({ timeout: TX_TIMEOUT });
+      });
+      if (await grantFailed.isVisible()) {
+        const reason = (await att.getByRole("alert").first().innerText().catch(() => "")).trim();
+        throw new Error(`Registering the attendee wallet failed in the app: ${reason}`);
+      }
+      await expect(grantHeading).toContainText("1,000");
+      // The top bar shows the same balance right away.
+      await expect.poll(() => readBalance(att), { timeout: 30_000 }).toBe(1000);
       await pause(att, 2500);
       await att.getByRole("button", { name: "Start predicting" }).click();
 
@@ -527,7 +539,7 @@ test("organizer runs an event, attendee trades and claims winnings", async ({ br
         await expect(att.getByText(new RegExp(`You hold [\\d,.]+ ${escapeRegex(WINNER)}`))).toBeVisible({ timeout: 5_000 });
       });
       await caption(att, `Attendee: odds for ${WINNER} moved up, and the position shows`);
-      // The first buy also registered the wallet and paid out the 1,000-credit signup grant.
+      // Onboarding already paid out the 1,000-credit signup grant, so the buy comes out of it.
       await expect.poll(() => readBalance(att), { timeout: 60_000 }).toBeLessThan(1000);
       expect((await readBalance(att)) ?? 0).toBeGreaterThan(940);
       await pause(att, 2500);

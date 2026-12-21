@@ -1,6 +1,7 @@
 import { TopBar } from "@/components/layout/top-bar";
 import { TabBar } from "@/components/layout/nav-links";
 import { SiteFooter } from "@/components/layout/site-footer";
+import { SignupGrantPrompt } from "@/components/session/signup-grant-prompt";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
     return (
@@ -13,6 +14,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             </a>
             <TopBar />
             <main id="main" className="mx-auto w-full max-w-6xl px-4 pt-6 pb-28 sm:px-6 md:pb-12">
+                <SignupGrantPrompt />
                 {children}
             </main>
             <div className="pb-20 md:pb-0">

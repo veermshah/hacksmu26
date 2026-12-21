@@ -53,7 +53,8 @@ export interface SessionContextValue {
   isGuest: boolean;
   signIn(options?: SignInOptions): Promise<void>;
   signOut(): Promise<void>;
-  refresh(): Promise<void>;
+  /** Reloads the session from the server; resolves to the signed-in user or null. */
+  refresh(): Promise<SessionUser | null>;
   /** The connected signer for the signed-in wallet, or null if it isn't connected right now. */
   getSigner(): TransactionSigner | null;
   /** The guest wallet's secret key as a Solana CLI keypair file (JSON array), or null if there is none. */

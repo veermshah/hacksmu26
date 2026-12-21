@@ -111,26 +111,30 @@ function SessionCore({ children, privy }: { children: ReactNode; privy: PrivyBri
     };
   }, [adapter]);
 
-  const refresh = useCallback(async () => {
+  /** Reloads the session from the server and returns the signed-in user (or null). */
+  const refresh = useCallback(async (): Promise<SessionUser | null> => {
     try {
       const res = await fetch("/api/auth/session", { cache: "no-store", credentials: "same-origin" });
       const json = (await res.json()) as Partial<SessionUser> & { wallet: string | null };
       if (json.wallet) {
-        setUser({
+        const next: SessionUser = {
           wallet: json.wallet,
           role: json.role ?? "player",
           displayName: json.displayName ?? null,
           balance: typeof json.balance === "number" ? json.balance : null,
           registered: Boolean(json.registered),
-        });
+        };
+        setUser(next);
         setStatus("authenticated");
-      } else {
-        setUser(null);
-        setStatus("unauthenticated");
+        return next;
       }
+      setUser(null);
+      setStatus("unauthenticated");
+      return null;
     } catch {
       setUser(null);
       setStatus("unauthenticated");
+      return null;
     }
   }, []);
 
@@ -274,8 +278,14 @@ function SessionCore({ children, privy }: { children: ReactNode; privy: PrivyBri
             requireSponsored: options.background,
             isAlreadyRegisteredError: looksAlreadyRegistered,
           });
-          // Reads the new UserAccount (balance = signup grant) from chain.
-          await refresh();
+          // Read the new UserAccount (balance = signup grant) back from chain. The sponsor
+          // can answer before confirmation lands everywhere, so give it a few tries.
+          for (let attempt = 0; ; attempt++) {
+            const fresh = await refresh();
+            if (!fresh || fresh.wallet !== wallet || fresh.registered) break;
+            if (attempt >= 5) throw new Error("Your credits are still confirming on Solana. Try again in a moment.");
+            await new Promise((r) => setTimeout(r, 1_500));
+          }
           setGrantRun(null);
           return result;
         } catch (e) {

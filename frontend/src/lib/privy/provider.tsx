@@ -9,6 +9,7 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
+import { buildRegisterTransaction, refreshAfterTransaction } from "@/actions/tx-actions";
 import { getSolanaRpcUrl, isUsingRpcProxy } from "../../../lib/solana/connection";
 import {
   browserStorage,
@@ -19,9 +20,17 @@ import {
   loadGuestKeypair,
 } from "../solana/guest-wallet";
 import { buildSiwsMessage } from "../solana/siws";
-import type { TransactionSigner } from "../solana/submit";
+import { claimSignupGrant as claimGrantFlow, looksAlreadyRegistered, onePerKey, type GrantClaimResult } from "../solana/signup-grant";
+import { signAndSend, type TransactionSigner } from "../solana/submit";
 import { PrivyBridge, type PrivyBridgeState } from "./privy-bridge";
-import { SessionContext, type SessionContextValue, type SessionUser, type SignInOptions } from "./session-context";
+import {
+  SessionContext,
+  type ClaimSignupGrantOptions,
+  type SessionContextValue,
+  type SessionUser,
+  type SignInOptions,
+  type SignupGrantState,
+} from "./session-context";
 
 /**
  * Session provider for HackOdds. Mount it inside the wallet-adapter providers
@@ -102,26 +111,30 @@ function SessionCore({ children, privy }: { children: ReactNode; privy: PrivyBri
     };
   }, [adapter]);
 
-  const refresh = useCallback(async () => {
+  /** Reloads the session from the server and returns the signed-in user (or null). */
+  const refresh = useCallback(async (): Promise<SessionUser | null> => {
     try {
       const res = await fetch("/api/auth/session", { cache: "no-store", credentials: "same-origin" });
       const json = (await res.json()) as Partial<SessionUser> & { wallet: string | null };
       if (json.wallet) {
-        setUser({
+        const next: SessionUser = {
           wallet: json.wallet,
           role: json.role ?? "player",
           displayName: json.displayName ?? null,
           balance: typeof json.balance === "number" ? json.balance : null,
           registered: Boolean(json.registered),
-        });
+        };
+        setUser(next);
         setStatus("authenticated");
-      } else {
-        setUser(null);
-        setStatus("unauthenticated");
+        return next;
       }
+      setUser(null);
+      setStatus("unauthenticated");
+      return null;
     } catch {
       setUser(null);
       setStatus("unauthenticated");
+      return null;
     }
   }, []);
 
@@ -245,6 +258,51 @@ function SessionCore({ children, privy }: { children: ReactNode; privy: PrivyBri
     [guestKeypair],
   );
 
+  // Signup grant: one register_user per wallet, shared by onboarding and the app-wide prompt.
+  const [claimOnce] = useState(() => onePerKey<GrantClaimResult>());
+  const [grantRun, setGrantRun] = useState<{ wallet: string; status: "registering" | "error"; error: string | null } | null>(null);
+
+  const claimSignupGrant = useCallback(
+    async (options: ClaimSignupGrantOptions = {}): Promise<GrantClaimResult> => {
+      if (!user) throw new Error("Sign in first.");
+      if (user.registered) return { status: "already-registered" };
+      const signer = getSigner();
+      if (!signer) throw new Error("Reconnect the wallet you signed in with.");
+      const wallet = user.wallet;
+      return claimOnce(wallet, async () => {
+        setGrantRun({ wallet, status: "registering", error: null });
+        try {
+          const result = await claimGrantFlow({
+            build: buildRegisterTransaction,
+            send: (built) => signAndSend(built, signer, refreshAfterTransaction),
+            requireSponsored: options.background,
+            isAlreadyRegisteredError: looksAlreadyRegistered,
+          });
+          // Read the new UserAccount (balance = signup grant) back from chain. The sponsor
+          // can answer before confirmation lands everywhere, so give it a few tries.
+          for (let attempt = 0; ; attempt++) {
+            const fresh = await refresh();
+            if (!fresh || fresh.wallet !== wallet || fresh.registered) break;
+            if (attempt >= 5) throw new Error("Your credits are still confirming on Solana. Try again in a moment.");
+            await new Promise((r) => setTimeout(r, 1_500));
+          }
+          setGrantRun(null);
+          return result;
+        } catch (e) {
+          setGrantRun({ wallet, status: "error", error: e instanceof Error ? e.message : "Could not add your credits." });
+          throw e;
+        }
+      });
+    },
+    [user, getSigner, claimOnce, refresh],
+  );
+
+  const signupGrant = useMemo<SignupGrantState>(() => {
+    if (!user) return { status: "unknown", error: null };
+    if (grantRun?.wallet === user.wallet) return { status: grantRun.status, error: grantRun.error };
+    return { status: user.registered ? "registered" : "unregistered", error: null };
+  }, [user, grantRun]);
+
   const value = useMemo<SessionContextValue>(
     () => ({
       wallet: user?.wallet ?? null,
@@ -260,8 +318,10 @@ function SessionCore({ children, privy }: { children: ReactNode; privy: PrivyBri
       refresh,
       getSigner,
       exportGuestKey,
+      signupGrant,
+      claimSignupGrant,
     }),
-    [user, status, signingIn, error, privy, signIn, signOut, refresh, getSigner, isGuest, exportGuestKey],
+    [user, status, signingIn, error, privy, signIn, signOut, refresh, getSigner, isGuest, exportGuestKey, signupGrant, claimSignupGrant],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

@@ -25,7 +25,7 @@ export function PositionsList({ positions }: { positions: PortfolioPosition[] })
     }
 
     return (
-        <ul className="space-y-2">
+        <ul className="space-y-2" aria-label="Open positions">
             {positions.map((p) => {
                 const pnl = p.currentValue - p.costBasis;
                 return (

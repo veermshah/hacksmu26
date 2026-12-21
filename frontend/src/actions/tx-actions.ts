@@ -10,6 +10,7 @@ import { ingestSignature } from "@/lib/server/indexer";
 import { getRateLimiter, LIMITS } from "@/lib/server/rate-limit";
 import { getSession } from "@/lib/server/session";
 import { assemble, errorText, payerFor, resolveMarketAddress, type BuiltTransaction } from "@/lib/server/tx-builder";
+import type { RegisterBuildResult } from "@/lib/solana/signup-grant";
 
 export type TxActionResult = ({ ok: true } & BuiltTransaction) | { ok: false; error: string };
 
@@ -70,14 +71,22 @@ export async function buildClaimTransaction(input: { slug: string }): Promise<Tx
   }
 }
 
-/** Claims the free signup grant (register_user). Fails on chain if already registered. */
-export async function buildRegisterTransaction(): Promise<TxActionResult> {
+/**
+ * Claims the free signup grant (register_user) for the signed-in wallet. Onboarding and the
+ * first signed-in visit call this; buildTradeTransaction still prepends register_user on a
+ * first buy as a fallback.
+ */
+export async function buildRegisterTransaction(): Promise<RegisterBuildResult> {
   const user = await wallet();
   if (!user) return { ok: false, error: "Sign in first." };
-  if (!isProgramConfigured()) return { ok: false, error: "Trading is not configured." };
-  if (await fetchUserAccount(user)) return { ok: false, error: "Already registered." };
-  const payer = payerFor(user);
-  return { ok: true, ...(await assemble([registerUserIx({ payer: payer.payer, authority: user })], payer)) };
+  if (!isProgramConfigured()) return { ok: false, error: "Trading is not configured.", reason: "not-configured" };
+  try {
+    if (await fetchUserAccount(user)) return { ok: false, error: "Already registered.", reason: "already-registered" };
+    const payer = payerFor(user);
+    return { ok: true, ...(await assemble([registerUserIx({ payer: payer.payer, authority: user })], payer)) };
+  } catch (error) {
+    return { ok: false, error: errorText(error) };
+  }
 }
 
 /**

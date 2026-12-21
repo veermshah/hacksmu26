@@ -6,7 +6,8 @@ One Playwright test (`demo.spec.ts`) that walks the whole product and doubles as
 2. Organizer signs in with a guest wallet and opens the dashboard
 3. Organizer creates an event and copies the invite link from the UI
 4. Organizer creates two markets (a 4-outcome "Which track wins Best Overall?" and a Yes/No market)
-5. Attendee opens the invite link, plays as guest, goes through the walkthrough (1,000-credit grant)
+5. Attendee opens the invite link, plays as guest, goes through the walkthrough while onboarding
+   registers the wallet on chain (1,000-credit grant, shown once it lands)
 6. Attendee buys "Fintech" on market 1 (odds move, position shows, balance drops)
 7. Attendee buys "Yes" on market 2
 8. Attendee sells half of the Yes position
@@ -16,7 +17,7 @@ One Playwright test (`demo.spec.ts`) that walks the whole product and doubles as
 12. Organizer closes trading on market 1
 13. Organizer resolves market 1 to "Fintech"
 14. Attendee claims the winnings (balance goes up by the winning shares)
-15. Attendee portfolio after the payout
+15. Attendee portfolio after the payout (the claimed market moves to "Settled", the claim shows in the history)
 
 Each step is a `test.step`, and a caption at the top of the screen says what is happening.
 
@@ -33,7 +34,7 @@ Each step is a `test.step`, and a caption at the top of the screen says what is 
   - `SOLANA_FEE_PAYER_SECRET` so transactions are sponsored (otherwise the guest wallets need devnet SOL).
 - Two Solana keypair files (JSON arrays of 64 numbers, the `solana-keygen` format):
   - `E2E_ORGANIZER_KEYPAIR`: a wallet the program admin approved with `set_organizer`;
-  - `E2E_TRADER_KEYPAIR`: a brand-new wallet (its first buy registers it and pays the signup grant,
+  - `E2E_TRADER_KEYPAIR`: a brand-new wallet (onboarding registers it and pays the signup grant,
     which happens once per wallet, so use a fresh key for every run).
 
 The test pre-seeds `localStorage["hackodds.guestWallet.v1"]` in each browser context, so

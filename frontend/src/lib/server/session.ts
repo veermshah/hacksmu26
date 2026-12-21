@@ -47,9 +47,12 @@ export async function getExpectedDomain(): Promise<string | null> {
  * visitors, tampered or expired cookies, or when SESSION_SECRET is not configured.
  */
 export async function getSession(): Promise<Session | null> {
+  // Read cookies first, even without a secret: it marks the calling page as dynamic, so a
+  // build that lacks SESSION_SECRET can't prerender signed-in pages (e.g. /portfolio) as
+  // permanently signed out.
+  const store = await cookies();
   const secret = getSessionSecret();
   if (!secret) return null;
-  const store = await cookies();
   const payload = verifySessionToken(store.get(SESSION_COOKIE)?.value, secret);
   if (!payload) return null;
   return {

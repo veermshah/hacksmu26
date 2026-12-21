@@ -95,7 +95,7 @@ export function TradePanel({ onDone, className, id }: { onDone?: () => void; cla
 
     if (!tradable) {
         return (
-            <div className={cn("rounded-card border border-line bg-surface p-5", className)}>
+            <div id={id} className={cn("rounded-card border border-line bg-surface p-5", className)}>
                 <p className="flex items-center gap-2 font-semibold">
                     <Lock className="size-4 text-muted" aria-hidden />
                     Trading closed

@@ -1,148 +1,93 @@
+// Checks contracts/.env and local tooling before building, testing or deploying.
+//
+//   npm run validate:env
+
 import { config as loadEnv } from "dotenv";
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import { PublicKey } from "@solana/web3.js";
 
-const root = process.cwd();
+const root = resolve(__dirname, "..");
 const envPath = resolve(root, ".env");
+if (existsSync(envPath)) loadEnv({ path: envPath });
 
-if (!existsSync(envPath)) {
-  console.log("Missing .env file in contracts/. Create it from .env.example first.");
-  process.exit(1);
-}
-
-loadEnv({ path: envPath });
-
-const getEnv = (key: string): string => (process.env[key] ?? "").trim();
-const isPlaceholder = (value: string): boolean => !value || value.includes("REPLACE_");
-
-function commandExists(command: string): boolean {
-  const result = spawnSync("bash", ["-lc", `command -v ${command}`], {
-    stdio: "pipe",
-    encoding: "utf8",
-  });
-  return result.status === 0;
-}
-
-function isJsonArray(value: string): boolean {
+const env = (key: string): string => (process.env[key] ?? "").trim();
+const commandExists = (cmd: string): boolean =>
+  spawnSync("bash", ["-lc", `command -v ${cmd}`], { stdio: "pipe" }).status === 0;
+const isJsonArray = (value: string): boolean => {
   try {
     const parsed = JSON.parse(value) as unknown;
-    return Array.isArray(parsed) && parsed.length > 0;
+    return Array.isArray(parsed) && parsed.length === 64;
   } catch {
     return false;
   }
-}
-
-function parseIntStrict(value: string): number | null {
-  if (!/^\d+$/.test(value)) {
-    return null;
+};
+const isPubkey = (value: string): boolean => {
+  try {
+    new PublicKey(value);
+    return true;
+  } catch {
+    return false;
   }
-  return Number(value);
-}
+};
 
-const missingEnv: string[] = [];
+const problems: string[] = [];
 const warnings: string[] = [];
 
-const cluster = getEnv("SOLANA_CLUSTER");
-const rpcUrl = getEnv("SOLANA_RPC_URL");
-const keypairPath = getEnv("SOLANA_KEYPAIR_PATH");
-const payerSecret = getEnv("SOLANA_PAYER_SECRET");
-const decimalsRaw = getEnv("SHC_DECIMALS");
-const recipient = getEnv("SHC_RECIPIENT");
-const shcMint = getEnv("SHC_MINT");
+const cluster = env("SOLANA_CLUSTER") || "devnet";
+const rpcUrl = env("SOLANA_RPC_URL");
+const keypairPath = env("SOLANA_KEYPAIR_PATH") || "~/.config/solana/id.json";
+const payerSecret = env("SOLANA_PAYER_SECRET");
+const programId = env("HACKODDS_PROGRAM_ID") || "5L1zpnbgDyqcWeqKXp3cBmxhZ3kkX9GmsuZuajSxwme5";
 
-if (isPlaceholder(cluster)) missingEnv.push("SOLANA_CLUSTER");
-if (isPlaceholder(rpcUrl)) missingEnv.push("SOLANA_RPC_URL");
-if (isPlaceholder(keypairPath) && isPlaceholder(payerSecret)) {
-  missingEnv.push("SOLANA_KEYPAIR_PATH (preferred) or SOLANA_PAYER_SECRET");
-}
-if (isPlaceholder(decimalsRaw)) missingEnv.push("SHC_DECIMALS");
-if (isPlaceholder(recipient)) missingEnv.push("SHC_RECIPIENT");
+if (!existsSync(envPath)) warnings.push("No contracts/.env; using defaults (copy .env.example).");
+if (cluster === "mainnet-beta" || rpcUrl.includes("mainnet")) problems.push("Mainnet is not supported. Use devnet or localnet.");
+if (!["devnet", "localnet"].includes(cluster)) warnings.push(`SOLANA_CLUSTER is "${cluster}"; expected devnet or localnet.`);
+if (!isPubkey(programId)) problems.push("HACKODDS_PROGRAM_ID is not a valid public key.");
+if (payerSecret && !isJsonArray(payerSecret)) problems.push("SOLANA_PAYER_SECRET must be a 64-number JSON array.");
 
-if (cluster && cluster !== "devnet") {
-  warnings.push("SOLANA_CLUSTER should be devnet for HackOdds.");
-}
-if (payerSecret && !isJsonArray(payerSecret)) {
-  warnings.push("SOLANA_PAYER_SECRET is set but not a valid JSON array.");
-}
+const resolvedKeypair = keypairPath.startsWith("~/") ? resolve(homedir(), keypairPath.slice(2)) : keypairPath;
+const hasKeypair = existsSync(resolvedKeypair);
+if (!hasKeypair && !payerSecret) problems.push(`No signer: ${keypairPath} not found and SOLANA_PAYER_SECRET empty.`);
 
-const decimals = parseIntStrict(decimalsRaw);
-if (decimals === null || decimals < 0 || decimals > 9) {
-  warnings.push("SHC_DECIMALS must be an integer between 0 and 9.");
-}
+const tools = {
+  cargo: commandExists("cargo"),
+  solana: commandExists("solana"),
+  anchor: commandExists("anchor"),
+  "cargo-build-sbf": commandExists("cargo-build-sbf"),
+};
+const hasIdl = existsSync(resolve(root, "target/idl/hack_odds.json"));
+const hasProgramSo = existsSync(resolve(root, "target/deploy/hack_odds.so"));
+const hasDeployKey = existsSync(resolve(root, "target/deploy/hack_odds-keypair.json"));
 
-const resolvedKeypairPath = keypairPath.startsWith("~/")
-  ? resolve(process.env.HOME ?? "", keypairPath.slice(2))
-  : keypairPath;
-
-const hasKeypair = keypairPath ? existsSync(resolvedKeypairPath) : false;
-const hasSecret = !!payerSecret && isJsonArray(payerSecret);
-
-const solanaInstalled = commandExists("solana");
-const anchorInstalled = commandExists("anchor");
-const splInstalled = commandExists("spl-token");
-
-const readyCreateShc =
-  missingEnv.length === 0 &&
-  cluster === "devnet" &&
-  (hasKeypair || hasSecret) &&
-  !!decimals &&
-  decimals >= 0 &&
-  decimals <= 9;
-
-const readyTestProgram =
-  cluster === "devnet" &&
-  (hasKeypair || hasSecret) &&
-  solanaInstalled &&
-  anchorInstalled &&
-  existsSync(resolve(root, "Anchor.toml"));
-
-const readyDeployProgram =
-  readyTestProgram &&
-  existsSync(resolve(root, "target", "deploy", "hack_odds-keypair.json"));
-
-console.log("== HackOdds Contracts Environment Check ==");
-console.log(`.env: ${envPath}`);
+console.log("== HackOdds contracts environment ==");
+console.log(`cluster: ${cluster}${rpcUrl ? ` (${rpcUrl})` : ""}`);
+console.log(`program: ${programId}`);
+console.log(`signer: ${hasKeypair ? resolvedKeypair : payerSecret ? "SOLANA_PAYER_SECRET" : "missing"}`);
 console.log("");
-
-if (missingEnv.length > 0) {
-  console.log("Missing required values:");
-  for (const item of missingEnv) {
-    console.log(`- ${item}`);
-  }
-  console.log("");
-}
-
-if (warnings.length > 0) {
-  console.log("Warnings:");
-  for (const item of warnings) {
-    console.log(`- ${item}`);
-  }
-  console.log("");
-}
-
 console.log("Tooling:");
-console.log(`- solana CLI: ${solanaInstalled ? "OK" : "MISSING"}`);
-console.log(`- spl-token CLI: ${splInstalled ? "OK" : "MISSING"}`);
-console.log(`- anchor CLI: ${anchorInstalled ? "OK" : "MISSING"}`);
+for (const [name, ok] of Object.entries(tools)) console.log(`- ${name}: ${ok ? "OK" : "MISSING"}`);
 console.log("");
-
-console.log("Credentials:");
-console.log(`- keypair path: ${keypairPath || "(not set)"}`);
-console.log(`- keypair file exists: ${hasKeypair ? "YES" : "NO"}`);
-console.log(`- payer secret provided: ${hasSecret ? "YES" : "NO"}`);
+console.log("Artifacts:");
+console.log(`- target/idl/hack_odds.json: ${hasIdl ? "OK" : "missing (anchor build, or npm run idl)"}`);
+console.log(`- target/deploy/hack_odds.so: ${hasProgramSo ? "OK" : "missing (anchor build)"}`);
+console.log(`- target/deploy/hack_odds-keypair.json: ${hasDeployKey ? "OK" : "missing (needed to deploy to the declared ID)"}`);
 console.log("");
-
 console.log("Readiness:");
-console.log(`1. Create SHC: ${readyCreateShc ? "READY" : "NOT READY"}`);
-console.log(`2. Test Program: ${readyTestProgram ? "READY" : "NOT READY"}`);
-console.log(`3. Deploy Program: ${readyDeployProgram ? "READY" : "NOT READY"}`);
+console.log(`- host tests (cargo test): ${tools.cargo ? "READY" : "NOT READY"}`);
+console.log(`- anchor test (local validator): ${tools.anchor && tools.solana && tools["cargo-build-sbf"] ? "READY" : "NOT READY"}`);
+console.log(
+  `- deploy: ${tools.anchor && tools.solana && hasProgramSo && hasDeployKey && problems.length === 0 ? "READY" : "NOT READY"}`,
+);
 
-if (!shcMint || isPlaceholder(shcMint)) {
-  console.log("\nNote: SHC_MINT is not set yet. This is expected before running create:shc.");
+if (warnings.length) {
+  console.log("\nWarnings:");
+  for (const w of warnings) console.log(`- ${w}`);
 }
-if (!readyDeployProgram) {
-  console.log(
-    "Note: Deploy readiness requires target/deploy/hack_odds-keypair.json. Run `anchor build` first if missing.",
-  );
+if (problems.length) {
+  console.log("\nProblems:");
+  for (const p of problems) console.log(`- ${p}`);
+  process.exit(1);
 }

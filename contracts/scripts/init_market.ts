@@ -1,322 +1,147 @@
+// Creates one market on the hack_odds program, and optionally the Config.
+//
+//   npm run init:market            (reads contracts/.env, see .env.example)
+//
+// The signing wallet must be the admin or an approved organizer. With
+// INIT_CONFIG=true it first runs initialize_config, which only the
+// program's upgrade authority can do. Refuses mainnet.
+
 import "dotenv/config";
 import * as anchor from "@coral-xyz/anchor";
-import {
-  PublicKey,
-  Connection,
-  Keypair,
-  clusterApiUrl,
-  LAMPORTS_PER_SOL,
-  SystemProgram,
-  Transaction,
-  TransactionInstruction,
-  SYSVAR_RENT_PUBKEY,
-} from "@solana/web3.js";
-import {
-  ASSOCIATED_TOKEN_PROGRAM_ID,
-  TOKEN_PROGRAM_ID,
-  getAssociatedTokenAddressSync,
-} from "@solana/spl-token";
+import { BN, Program } from "@coral-xyz/anchor";
+import { Connection, Keypair, PublicKey, SystemProgram, clusterApiUrl } from "@solana/web3.js";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 
-const CLUSTER = process.env.SOLANA_CLUSTER ?? "devnet";
-const RPC_URL = process.env.SOLANA_RPC_URL ?? clusterApiUrl(CLUSTER as "devnet");
-const KEYPAIR_PATH = process.env.SOLANA_KEYPAIR_PATH ?? "~/.config/solana/id.json";
-const PAYER_SECRET = process.env.SOLANA_PAYER_SECRET;
+const ONE = 1_000_000;
+const BPF_LOADER_UPGRADEABLE = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 
-const PROGRAM_ID =
-  process.env.HACKODDS_PROGRAM_ID ??
-  process.env.NEXT_PUBLIC_HACKODDS_PROGRAM_ID ??
-  "5L1zpnbgDyqcWeqKXp3cBmxhZ3kkX9GmsuZuajSxwme5";
+const env = (key: string, fallback = ""): string => (process.env[key] ?? fallback).trim();
 
-const SHC_MINT = process.env.SHC_MINT;
-const MARKET_SLUG = process.env.MARKET_SLUG ?? "submissions-exceed-120";
-const MARKET_QUESTION =
-  process.env.MARKET_QUESTION ??
-  "Will total submissions exceed 120 by demo deadline?";
-const MARKET_TYPE = process.env.MARKET_TYPE ?? "binary";
-const MARKET_CLOSE_IN_HOURS = Number(process.env.MARKET_CLOSE_IN_HOURS ?? 24);
-const OUTCOME_LABELS = (process.env.MARKET_OUTCOMES ?? "Yes,No")
+const CLUSTER = env("SOLANA_CLUSTER", "devnet");
+const RPC_URL = env("SOLANA_RPC_URL") || (CLUSTER === "localnet" ? "http://127.0.0.1:8899" : clusterApiUrl("devnet"));
+const KEYPAIR_PATH = env("SOLANA_KEYPAIR_PATH", "~/.config/solana/id.json");
+const PAYER_SECRET = env("SOLANA_PAYER_SECRET");
+const PROGRAM_ID = env("HACKODDS_PROGRAM_ID") || env("NEXT_PUBLIC_HACKODDS_PROGRAM_ID");
+
+const INIT_CONFIG = env("INIT_CONFIG") === "true";
+const SIGNUP_GRANT_CREDITS = Number(env("SIGNUP_GRANT_CREDITS", "1000"));
+const MAX_LIQUIDITY_CREDITS = Number(env("MAX_LIQUIDITY_CREDITS", "10000"));
+
+const MARKET_SLUG = env("MARKET_SLUG", "submissions-exceed-300");
+const MARKET_QUESTION = env("MARKET_QUESTION", "Will total submissions exceed 300 by the demo deadline?");
+const MARKET_LIQUIDITY_CREDITS = Number(env("MARKET_LIQUIDITY_CREDITS", "100"));
+const MARKET_CLOSE_IN_HOURS = Number(env("MARKET_CLOSE_IN_HOURS", "24"));
+const OUTCOME_LABELS = env("MARKET_OUTCOMES", "Yes,No")
   .split(",")
-  .map((label) => label.trim())
-  .filter((label) => label.length > 0);
+  .map((l) => l.trim())
+  .filter((l) => l.length > 0);
 
-const expandHome = (path: string) =>
-  path.startsWith("~/") ? resolve(homedir(), path.slice(2)) : path;
-
-const loadPayer = () => {
-  if (PAYER_SECRET) {
-    return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(PAYER_SECRET)));
-  }
-
-  const fullPath = expandHome(KEYPAIR_PATH);
-  const secret = JSON.parse(readFileSync(fullPath, "utf8")) as number[];
-  return Keypair.fromSecretKey(Uint8Array.from(secret));
-};
-
-if (!SHC_MINT) {
-  throw new Error("Missing SHC_MINT. Run create:shc first and set SHC_MINT in contracts/.env.");
+function fail(message: string): never {
+  console.error(`[init-market] ${message}`);
+  process.exit(1);
 }
 
-if (!Number.isFinite(MARKET_CLOSE_IN_HOURS) || MARKET_CLOSE_IN_HOURS <= 0) {
-  throw new Error("MARKET_CLOSE_IN_HOURS must be a positive number.");
+if (CLUSTER === "mainnet-beta" || RPC_URL.includes("mainnet")) fail("Refusing to run against mainnet.");
+if (OUTCOME_LABELS.length < 2 || OUTCOME_LABELS.length > 8) fail("MARKET_OUTCOMES needs 2 to 8 comma-separated labels.");
+if (OUTCOME_LABELS.some((l) => Buffer.byteLength(l) > 32)) fail("Each outcome label must be at most 32 bytes.");
+if (Buffer.byteLength(MARKET_QUESTION) > 160) fail("MARKET_QUESTION must be at most 160 bytes.");
+if (!(MARKET_CLOSE_IN_HOURS > 0)) fail("MARKET_CLOSE_IN_HOURS must be a positive number.");
+if (!(MARKET_LIQUIDITY_CREDITS > 0)) fail("MARKET_LIQUIDITY_CREDITS must be a positive number.");
+
+const expandHome = (p: string) => (p.startsWith("~/") ? resolve(homedir(), p.slice(2)) : p);
+
+function loadSigner(): Keypair {
+  const secret = PAYER_SECRET || readFileSync(expandHome(KEYPAIR_PATH), "utf8");
+  return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(secret) as number[]));
 }
 
-if (OUTCOME_LABELS.length < 2 || OUTCOME_LABELS.length > 8) {
-  throw new Error("MARKET_OUTCOMES must contain between 2 and 8 comma-separated labels.");
+function loadIdl(): anchor.Idl {
+  const candidates = [
+    resolve(__dirname, "../target/idl/hack_odds.json"),
+    resolve(__dirname, "../../frontend/lib/solana/idl/hack-odds.json"),
+  ];
+  const path = candidates.find((p) => existsSync(p));
+  if (!path) fail("No IDL found. Run `anchor build` or `npm run idl` first.");
+  const idl = JSON.parse(readFileSync(path, "utf8")) as anchor.Idl;
+  if (PROGRAM_ID) idl.address = PROGRAM_ID;
+  return idl;
 }
 
-const instructionDiscriminator = (name: string): Buffer =>
-  createHash("sha256").update(`global:${name}`).digest().subarray(0, 8);
-
-const encodeU32 = (value: number): Buffer => {
-  const buf = Buffer.alloc(4);
-  buf.writeUInt32LE(value, 0);
-  return buf;
-};
-
-const encodeString = (value: string): Buffer => {
-  const bytes = Buffer.from(value, "utf8");
-  return Buffer.concat([encodeU32(bytes.length), bytes]);
-};
-
-const encodeInitializeMarketData = (params: {
-  marketSlugHash: Uint8Array;
-  question: string;
-  marketType: string;
-  closeTime: number;
-  outcomeCount: number;
-}): Buffer => {
-  const closeTimeLe = new anchor.BN(params.closeTime).toArrayLike(Buffer, "le", 8);
-  return Buffer.concat([
-    instructionDiscriminator("initialize_market"),
-    Buffer.from(params.marketSlugHash),
-    encodeString(params.question),
-    encodeString(params.marketType),
-    closeTimeLe,
-    Buffer.from([params.outcomeCount]),
-  ]);
-};
-
-const encodeInitializeOutcomeData = (outcomeIndex: number, label: string): Buffer =>
-  Buffer.concat([
-    instructionDiscriminator("initialize_outcomes"),
-    Buffer.from([outcomeIndex]),
-    encodeString(label),
-  ]);
-
-const sendInstruction = async (
-  provider: anchor.AnchorProvider,
-  programId: PublicKey,
-  keys: Array<{ pubkey: PublicKey; isSigner: boolean; isWritable: boolean }>,
-  data: Buffer,
-): Promise<string> => {
-  const ix = new TransactionInstruction({ programId, keys, data });
-  const tx = new Transaction().add(ix);
-  return provider.sendAndConfirm(tx, []);
-};
-
-(async () => {
-  console.log("[init-market] Starting...");
-  const payer = loadPayer();
-  console.log("[init-market] Payer:", payer.publicKey.toBase58());
-
+async function main() {
+  const signer = loadSigner();
   const connection = new Connection(RPC_URL, "confirmed");
-  const provider = new anchor.AnchorProvider(
-    connection,
-    new anchor.Wallet(payer),
-    anchor.AnchorProvider.defaultOptions(),
-  );
-  anchor.setProvider(provider);
+  const provider = new anchor.AnchorProvider(connection, new anchor.Wallet(signer), {
+    commitment: "confirmed",
+  });
+  const program = new Program(loadIdl(), provider);
+  const programId = program.programId;
+  const pda = (...seeds: Buffer[]) => PublicKey.findProgramAddressSync(seeds, programId)[0];
 
-  console.log("[init-market] Checking payer balance...");
-  const payerBalance = await connection.getBalance(payer.publicKey);
-  if (payerBalance < 0.05 * LAMPORTS_PER_SOL && CLUSTER === "devnet") {
-    console.log("[init-market] Requesting airdrop...");
-    const airdropSig = await connection.requestAirdrop(payer.publicKey, LAMPORTS_PER_SOL);
-    await connection.confirmTransaction(airdropSig, "confirmed");
+  const configPda = pda(Buffer.from("config"));
+  const organizerPda = pda(Buffer.from("organizer"), signer.publicKey.toBuffer());
+  const slugHash = createHash("sha256").update(MARKET_SLUG).digest();
+  const marketPda = pda(Buffer.from("market"), slugHash);
+
+  console.log("[init-market] cluster:", CLUSTER, RPC_URL);
+  console.log("[init-market] program:", programId.toBase58());
+  console.log("[init-market] signer:", signer.publicKey.toBase58());
+
+  if (!(await connection.getAccountInfo(configPda))) {
+    if (!INIT_CONFIG) fail("Config does not exist yet. Re-run with INIT_CONFIG=true as the upgrade authority.");
+    const programData = PublicKey.findProgramAddressSync([programId.toBuffer()], BPF_LOADER_UPGRADEABLE)[0];
+    const sig = await program.methods
+      .initializeConfig(new BN(SIGNUP_GRANT_CREDITS * ONE), new BN(MAX_LIQUIDITY_CREDITS * ONE))
+      .accountsPartial({
+        payer: signer.publicKey,
+        authority: signer.publicKey,
+        config: configPda,
+        program: programId,
+        programData,
+        systemProgram: SystemProgram.programId,
+      })
+      .rpc();
+    console.log("[init-market] initialize_config:", sig);
   }
 
-  const programId = new PublicKey(PROGRAM_ID);
-  const shcMint = new PublicKey(SHC_MINT);
-  const marketSlugHashBytes = createHash("sha256").update(MARKET_SLUG).digest();
-
-  const [configPda] = PublicKey.findProgramAddressSync([Buffer.from("config")], programId);
-  const [marketPda] = PublicKey.findProgramAddressSync([Buffer.from("market"), marketSlugHashBytes], programId);
-  const [vaultAuthorityPda] = PublicKey.findProgramAddressSync(
-    [Buffer.from("vault_auth"), marketPda.toBuffer()],
-    programId,
-  );
-  const [vaultStatePda] = PublicKey.findProgramAddressSync(
-    [Buffer.from("vault_state"), marketPda.toBuffer()],
-    programId,
-  );
-  const vaultTokenAccount = getAssociatedTokenAddressSync(shcMint, vaultAuthorityPda, true);
-
-  let marketInitSig: string | null = null;
-  let configInitSig: string | null = null;
-  let usedLegacyInitializeMarket = false;
-
-  console.log("[init-market] Program:", programId.toBase58());
-  console.log("[init-market] Mint:", shcMint.toBase58());
-  console.log("[init-market] Market slug:", MARKET_SLUG);
-
-  console.log("[init-market] Checking config PDA...");
-  const existingConfig = await connection.getAccountInfo(configPda);
-  if (!existingConfig) {
-    try {
-      console.log("[init-market] Sending initializeConfig...");
-      configInitSig = await sendInstruction(
-        provider,
-        programId,
-        [
-          { pubkey: payer.publicKey, isSigner: true, isWritable: true },
-          { pubkey: configPda, isSigner: false, isWritable: true },
-          { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-        ],
-        instructionDiscriminator("initialize_config"),
-      );
-      console.log("[init-market] initializeConfig signature:", configInitSig);
-    } catch (error) {
-      console.log("[init-market] initializeConfig unavailable or failed, continuing with market init fallback.");
-      console.error(error);
-    }
+  if (await connection.getAccountInfo(marketPda)) {
+    console.log("[init-market] market already exists:", marketPda.toBase58());
+    return;
   }
 
-  console.log("[init-market] Checking market PDA...");
-  const existingMarket = await connection.getAccountInfo(marketPda);
-  if (!existingMarket) {
-    const closeTimeSeconds = Math.floor(Date.now() / 1000) + Math.floor(MARKET_CLOSE_IN_HOURS * 3600);
-    const marketData = encodeInitializeMarketData({
-      marketSlugHash: marketSlugHashBytes,
-      question: MARKET_QUESTION,
-      marketType: MARKET_TYPE,
-      closeTime: closeTimeSeconds,
-      outcomeCount: OUTCOME_LABELS.length,
-    });
+  // Pass the Organizer account when the signer has one; the admin passes none.
+  const hasOrganizer = (await connection.getAccountInfo(organizerPda)) !== null;
+  const closeTime = Math.floor(Date.now() / 1000) + Math.floor(MARKET_CLOSE_IN_HOURS * 3600);
+  const sig = await program.methods
+    .createMarket(
+      [...slugHash],
+      MARKET_QUESTION,
+      OUTCOME_LABELS,
+      new BN(Math.round(MARKET_LIQUIDITY_CREDITS * ONE)),
+      new BN(closeTime),
+    )
+    .accountsPartial({
+      payer: signer.publicKey,
+      creator: signer.publicKey,
+      config: configPda,
+      // null tells Anchor to omit this optional account. The untyped IDL's
+      // TypeScript types don't model optional accounts, hence the cast.
+      organizer: hasOrganizer ? organizerPda : (null as unknown as PublicKey),
+      market: marketPda,
+      systemProgram: SystemProgram.programId,
+    })
+    .rpc();
 
-    const modernKeys = [
-      { pubkey: payer.publicKey, isSigner: true, isWritable: true },
-      { pubkey: shcMint, isSigner: false, isWritable: false },
-      { pubkey: marketPda, isSigner: false, isWritable: true },
-      { pubkey: vaultAuthorityPda, isSigner: false, isWritable: false },
-      { pubkey: vaultTokenAccount, isSigner: false, isWritable: true },
-      { pubkey: vaultStatePda, isSigner: false, isWritable: true },
-      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-      { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
-      { pubkey: ASSOCIATED_TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
-    ];
+  console.log("[init-market] create_market:", sig);
+  console.log("[init-market] slug:", MARKET_SLUG);
+  console.log("[init-market] market:", marketPda.toBase58());
+  console.log("[init-market] outcomes:", OUTCOME_LABELS.join(", "));
+  console.log("[init-market] closes:", new Date(closeTime * 1000).toISOString());
+}
 
-    try {
-      console.log("[init-market] Sending initializeMarket (modern layout)...");
-      marketInitSig = await sendInstruction(provider, programId, modernKeys, marketData);
-    } catch (modernError) {
-      usedLegacyInitializeMarket = true;
-      console.log("[init-market] Modern layout failed, retrying legacy layout...");
-      console.error(modernError);
-
-      const legacyKeys = [
-        { pubkey: payer.publicKey, isSigner: true, isWritable: true },
-        { pubkey: shcMint, isSigner: false, isWritable: false },
-        { pubkey: marketPda, isSigner: false, isWritable: true },
-        { pubkey: vaultAuthorityPda, isSigner: false, isWritable: false },
-        { pubkey: vaultTokenAccount, isSigner: false, isWritable: true },
-        { pubkey: vaultStatePda, isSigner: false, isWritable: true },
-        { pubkey: configPda, isSigner: false, isWritable: true },
-        { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-        { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
-        { pubkey: ASSOCIATED_TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
-        { pubkey: SYSVAR_RENT_PUBKEY, isSigner: false, isWritable: false },
-      ];
-
-      marketInitSig = await sendInstruction(provider, programId, legacyKeys, marketData);
-    }
-
-    console.log("[init-market] initializeMarket signature:", marketInitSig);
-  }
-
-  const outcomeSigs: Array<{ index: number; label: string; signature: string }> = [];
-  for (let index = 0; index < OUTCOME_LABELS.length; index += 1) {
-    const label = OUTCOME_LABELS[index];
-    const [outcomePda] = PublicKey.findProgramAddressSync(
-      [Buffer.from("outcome"), marketPda.toBuffer(), Buffer.from([index])],
-      programId,
-    );
-
-    const existingOutcome = await connection.getAccountInfo(outcomePda);
-    if (existingOutcome) {
-      continue;
-    }
-
-    console.log(`[init-market] Sending initializeOutcomes for ${index}:${label}...`);
-    const outcomeData = encodeInitializeOutcomeData(index, label);
-    let outcomeSig: string;
-
-    try {
-      outcomeSig = await sendInstruction(
-        provider,
-        programId,
-        [
-          { pubkey: payer.publicKey, isSigner: true, isWritable: true },
-          { pubkey: marketPda, isSigner: false, isWritable: true },
-          { pubkey: outcomePda, isSigner: false, isWritable: true },
-          { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-        ],
-        outcomeData,
-      );
-    } catch (modernOutcomeError) {
-      console.log(`[init-market] Modern outcome layout failed for ${index}:${label}, retrying legacy config layout...`);
-      console.error(modernOutcomeError);
-
-      outcomeSig = await sendInstruction(
-        provider,
-        programId,
-        [
-          { pubkey: payer.publicKey, isSigner: true, isWritable: true },
-          { pubkey: configPda, isSigner: false, isWritable: false },
-          { pubkey: marketPda, isSigner: false, isWritable: true },
-          { pubkey: outcomePda, isSigner: false, isWritable: true },
-          { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-        ],
-        outcomeData,
-      );
-    }
-
-    console.log(`[init-market] initializeOutcomes signature ${index}:${label}:`, outcomeSig);
-    outcomeSigs.push({ index, label, signature: outcomeSig });
-  }
-
-  console.log("HackOdds market initialization complete");
-  console.log("Cluster:", CLUSTER);
-  console.log("Program ID:", programId.toBase58());
-  console.log("SHC Mint:", shcMint.toBase58());
-  console.log("Market Slug:", MARKET_SLUG);
-  console.log("Market PDA:", marketPda.toBase58());
-  console.log("Vault Token Account:", vaultTokenAccount.toBase58());
-  console.log("InitializeMarket layout:", usedLegacyInitializeMarket ? "legacy" : "modern");
-
-  if (configInitSig) {
-    console.log("InitializeConfig Signature:", configInitSig);
-  } else {
-    console.log("InitializeConfig: skipped (config already exists or unsupported on deployed binary)");
-  }
-
-  if (marketInitSig) {
-    console.log("InitializeMarket Signature:", marketInitSig);
-  } else {
-    console.log("InitializeMarket: skipped (market already exists)");
-  }
-
-  if (outcomeSigs.length > 0) {
-    for (const entry of outcomeSigs) {
-      console.log(`InitializeOutcome Signature [${entry.index}:${entry.label}]:`, entry.signature);
-    }
-  } else {
-    console.log("InitializeOutcomes: skipped (all outcomes already exist)");
-  }
-})().catch((error) => {
+main().catch((error) => {
   console.error(error);
   process.exit(1);
 });

@@ -53,12 +53,13 @@ TESTS_OK=$?
 [ $TESTS_OK -eq 0 ] || { status deploy "skipped (anchor test failed)"; exit 1; }
 
 # Fund the deployer from the devnet faucet. Need ~2x program rent (buffer + data) plus setup.
-RENT=$(solana rent "$SIZE" --url "$RPC" --lamports | awk '{print $NF; exit}' | tr -dc 0-9)
+RENT=$(solana rent "$SIZE" --url "$RPC" --lamports 2>/dev/null | grep -o '[0-9]\+' | head -1)
+RENT=${RENT:-3300000000}
 EXISTS=$(solana program show "$PROGRAM_ID" --url "$RPC" >/dev/null 2>&1 && echo yes || echo no)
 NEED=$(( RENT * 2 + 1300000000 ))
 echo "rent_lamports=$RENT need_lamports=$NEED program_exists=$EXISTS" >> "$OUT/staging.env"
 bal() { solana balance "$DEPLOYER" --url "$RPC" --lamports 2>/dev/null | awk '{print $1}' | tr -dc 0-9; }
-for i in $(seq 1 25); do
+for i in $(seq 1 8); do
   B=$(bal); B=${B:-0}
   [ "$B" -ge "$NEED" ] && break
   solana airdrop 2 "$DEPLOYER" --url "$RPC" >>"$OUT/airdrop.log" 2>&1 || solana airdrop 1 "$DEPLOYER" --url "$RPC" >>"$OUT/airdrop.log" 2>&1 || true

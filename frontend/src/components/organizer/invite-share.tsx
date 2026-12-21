@@ -29,7 +29,7 @@ export function InviteShare({ eventName, inviteCode }: { eventName: string; invi
                 <CopyButton value={inviteCode} label="Copy code" />
             </div>
             <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
-                <p className="min-w-0 truncate font-mono text-sm text-muted" title={link}>
+                <p className="min-w-0 truncate font-mono text-sm text-muted" title={link} data-testid="invite-link">
                     {link.replace(/^https?:\/\//, "")}
                 </p>
                 <CopyButton value={link} label="Copy link" />

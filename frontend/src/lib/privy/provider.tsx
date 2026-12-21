@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { PrivyProvider } from "@privy-io/react-auth";
 import { toSolanaWalletConnectors } from "@privy-io/react-auth/solana";
 import { createSolanaRpc, createSolanaRpcSubscriptions } from "@solana/kit";
+import type { PrivyClientConfig } from "@privy-io/react-auth";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { Transaction } from "@solana/web3.js";
@@ -234,7 +235,8 @@ export function HackOddsAuthProvider({ children }: { children: ReactNode }) {
             blockExplorerUrl: "https://explorer.solana.com/?cluster=devnet",
           },
         },
-      },
+        // Privy's types come from its own copy of @solana/kit; the runtime objects are compatible.
+      } as unknown as PrivyClientConfig["solana"],
     };
   }, []);
 

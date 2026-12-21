@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, Coins, Gavel, LineChart, Mail, Sparkles, Wallet } from "lucide-react";
+import { ArrowLeft, ArrowRight, Coins, Gavel, LineChart, Mail, Sparkles, UserRound, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LogoMark } from "@/components/ui/logo";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -74,6 +74,7 @@ const STEPS = [
 ] as const;
 
 type Stage = "signin" | 0 | 1 | 2 | "grant";
+type Method = "email" | "wallet" | "guest";
 
 function readOnboarded() {
     try {
@@ -88,7 +89,7 @@ export function OnboardingFlow({ next }: { next: string }) {
     const router = useRouter();
     const { toast } = useToast();
     const [stage, setStage] = useState<Stage>("signin");
-    const [signingIn, setSigningIn] = useState(false);
+    const [signingIn, setSigningIn] = useState<Method | null>(null);
     const headingRef = useRef<HTMLHeadingElement>(null);
     const firstRender = useRef(true);
 
@@ -107,10 +108,10 @@ export function OnboardingFlow({ next }: { next: string }) {
         headingRef.current?.focus();
     }, [stage]);
 
-    async function signIn() {
-        setSigningIn(true);
+    async function signIn(method: Method) {
+        setSigningIn(method);
         try {
-            await session.signIn();
+            await session.signIn({ method });
         } catch (error) {
             toast({
                 tone: "error",
@@ -118,7 +119,7 @@ export function OnboardingFlow({ next }: { next: string }) {
                 description: error instanceof Error ? error.message : "Please try again.",
             });
         } finally {
-            setSigningIn(false);
+            setSigningIn(null);
         }
     }
 
@@ -149,20 +150,57 @@ export function OnboardingFlow({ next }: { next: string }) {
                 <p className="mt-2 text-muted">
                     Sign in to get {formatCredits(DEFAULT_GRANT)} free credits and start calling what happens at your event.
                 </p>
-                <Button block size="lg" className="mt-8" onClick={signIn} loading={signingIn}>
-                    Continue
-                    <ArrowRight aria-hidden />
-                </Button>
-                <ul className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-1 text-sm text-muted">
-                    <li className="inline-flex items-center gap-1.5">
-                        <Mail className="size-4" aria-hidden /> Email
-                    </li>
-                    <li>Google</li>
-                    <li>GitHub</li>
-                    <li className="inline-flex items-center gap-1.5">
-                        <Wallet className="size-4" aria-hidden /> Solana wallet
-                    </li>
-                </ul>
+                <div className="mt-8 space-y-3">
+                    {session.privyEnabled ? (
+                        <Button
+                            block
+                            size="lg"
+                            onClick={() => signIn("email")}
+                            loading={signingIn === "email"}
+                            disabled={signingIn !== null}
+                        >
+                            <Mail aria-hidden />
+                            Continue with email, Google or GitHub
+                        </Button>
+                    ) : null}
+                    <Button
+                        block
+                        size="lg"
+                        variant={session.privyEnabled ? "secondary" : "primary"}
+                        onClick={() => signIn("wallet")}
+                        loading={signingIn === "wallet"}
+                        disabled={signingIn !== null}
+                    >
+                        <Wallet aria-hidden />
+                        Connect a Solana wallet
+                    </Button>
+                </div>
+                {session.guestEnabled ? (
+                    <div className="mt-6">
+                        <div className="flex items-center gap-3 text-xs uppercase tracking-wide text-faint" aria-hidden>
+                            <span className="h-px flex-1 bg-line" />
+                            or
+                            <span className="h-px flex-1 bg-line" />
+                        </div>
+                        <Button
+                            block
+                            size="lg"
+                            variant="outline"
+                            className="mt-4"
+                            onClick={() => signIn("guest")}
+                            loading={signingIn === "guest"}
+                            disabled={signingIn !== null}
+                            aria-describedby="guest-wallet-note"
+                        >
+                            <UserRound aria-hidden />
+                            Play as guest
+                        </Button>
+                        <p id="guest-wallet-note" className="mt-2 text-center text-xs text-muted">
+                            <span className="font-medium text-fg">Guest wallet (this browser only).</span> Clearing your
+                            browser data deletes it and its credits. You can export the key from your profile.
+                        </p>
+                    </div>
+                ) : null}
                 <p className="mt-8 text-center text-xs text-faint">
                     By continuing you agree to the{" "}
                     <Link href="/terms" className="underline underline-offset-2 hover:text-fg">

@@ -1,7 +1,8 @@
 "use client";
 
 import { Connection, Transaction } from "@solana/web3.js";
-import { getSolanaRpcUrl } from "../../../lib/solana/connection";
+import { confirmSignatureByPolling } from "../../../lib/solana/confirm";
+import { getSolanaRpcUrl, isUsingRpcProxy } from "../../../lib/solana/connection";
 
 /**
  * Browser side of a chain write: the server action built an unsigned transaction, the
@@ -82,11 +83,28 @@ async function sendViaWallet(signed: Uint8Array): Promise<string> {
     const logs = (error as { logs?: string[] }).logs;
     throw new TransactionError(programErrorFrom(logs) ?? (error instanceof Error ? error.message : "Transaction failed."), error);
   }
-  const result = await connection.confirmTransaction(
-    { signature, blockhash: tx.recentBlockhash!, lastValidBlockHeight: tx.lastValidBlockHeight ?? (await connection.getBlockHeight()) + 150 },
-    "confirmed",
-  );
-  if (result.value.err) throw new TransactionError("Transaction failed on chain.", result.value.err);
+  const lastValidBlockHeight = tx.lastValidBlockHeight ?? (await connection.getBlockHeight("confirmed")) + 150;
+  let err: unknown;
+  if (isUsingRpcProxy()) {
+    // The same-origin proxy can't carry websocket subscriptions, so poll for the status.
+    ({ err } = await confirmSignatureByPolling(
+      {
+        getSignatureStatuses: (signatures) => connection.getSignatureStatuses(signatures),
+        getBlockHeight: (commitment) => connection.getBlockHeight(commitment),
+      },
+      signature,
+      lastValidBlockHeight,
+    ).catch((error: unknown) => {
+      throw new TransactionError(error instanceof Error ? error.message : "Transaction was not confirmed.", error);
+    }));
+  } else {
+    const result = await connection.confirmTransaction(
+      { signature, blockhash: tx.recentBlockhash!, lastValidBlockHeight },
+      "confirmed",
+    );
+    err = result.value.err;
+  }
+  if (err) throw new TransactionError("Transaction failed on chain.", err);
   return signature;
 }
 

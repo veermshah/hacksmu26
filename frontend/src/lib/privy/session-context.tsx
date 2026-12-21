@@ -16,8 +16,11 @@ export interface SessionUser {
 }
 
 export interface SignInOptions {
-  /** "wallet": an external Solana wallet; "email": Privy (email, Google, GitHub). Default: whatever is available. */
-  method?: "wallet" | "email";
+  /**
+   * "wallet": an external Solana wallet; "email": Privy (email, Google, GitHub); "guest": a
+   * devnet keypair kept in this browser's localStorage. Default: whatever is available.
+   */
+  method?: "wallet" | "email" | "guest";
 }
 
 export interface SessionContextValue {
@@ -28,11 +31,17 @@ export interface SessionContextValue {
   signingIn: boolean;
   error: string | null;
   privyEnabled: boolean;
+  /** Guest wallets are offered (devnet only). */
+  guestEnabled: boolean;
+  /** True when the signed-in wallet is this browser's guest wallet. */
+  isGuest: boolean;
   signIn(options?: SignInOptions): Promise<void>;
   signOut(): Promise<void>;
   refresh(): Promise<void>;
   /** The connected signer for the signed-in wallet, or null if it isn't connected right now. */
   getSigner(): TransactionSigner | null;
+  /** The guest wallet's secret key as a Solana CLI keypair file (JSON array), or null if there is none. */
+  exportGuestKey(): string | null;
 }
 
 export const SessionContext = createContext<SessionContextValue | null>(null);

@@ -1,965 +1,473 @@
+//! HackOdds: free-to-play prediction markets on Solana.
+//!
+//! Credits are play money held as `UserAccount.balance` inside this program.
+//! There is no token, no mint and no transfer instruction. Markets price
+//! shares with a fixed-point LMSR (`lmsr.rs`); every rule lives in
+//! `logic.rs` so it can be tested on the host. See `docs/prod-v2-spec.md`.
+
 use anchor_lang::prelude::*;
-use anchor_spl::associated_token::AssociatedToken;
-use anchor_spl::token::{self, Mint, Token, TokenAccount, Transfer};
+
+pub mod errors;
+pub mod events;
+pub mod lmsr;
+pub mod logic;
+pub mod state;
+
+#[cfg(test)]
+mod tests;
+
+use errors::HackOddsError;
+use events::*;
+use state::*;
 
 declare_id!("5L1zpnbgDyqcWeqKXp3cBmxhZ3kkX9GmsuZuajSxwme5");
-
-const MARKET_SEED: &[u8] = b"market";
-const OUTCOME_SEED: &[u8] = b"outcome";
-const POSITION_SEED: &[u8] = b"position";
-const VAULT_AUTH_SEED: &[u8] = b"vault_auth";
-const VAULT_STATE_SEED: &[u8] = b"vault_state";
-const CONFIG_SEED: &[u8] = b"config";
-
-const BPS_DENOMINATOR: u64 = 10_000;
-const BASE_PRICE_BPS: u64 = 5_000; // 0.50 SHC per share when shares are low
-const PRICE_STEP_BPS: u64 = 15; // +0.0015 SHC/share per outstanding share bucket
-const PRICE_SHARE_BUCKET: u64 = 100;
 
 #[program]
 pub mod hack_odds {
     use super::*;
 
-    pub fn initialize_config(ctx: Context<InitializeConfig>) -> Result<()> {
-        let config = &mut ctx.accounts.config;
-        if config.admin == Pubkey::default() {
-            config.admin = ctx.accounts.authority.key();
-            config.bump = ctx.bumps.config;
-            return Ok(());
-        }
-
-        require_keys_eq!(
-            config.admin,
+    /// One-time setup. The signer must be this program's upgrade authority.
+    pub fn initialize_config(
+        ctx: Context<InitializeConfig>,
+        signup_grant: u64,
+        max_liquidity_b: u64,
+    ) -> Result<()> {
+        logic::initialize_config(
+            &mut ctx.accounts.config,
             ctx.accounts.authority.key(),
-            HackOddsError::Unauthorized
-        );
-
-        Ok(())
+            signup_grant,
+            max_liquidity_b,
+            ctx.bumps.config,
+        )
     }
 
-    pub fn initialize_market(
-        ctx: Context<InitializeMarket>,
-        params: InitializeMarketParams,
-    ) -> Result<()> {
+    /// Admin only. Approves (active = true) or suspends an organizer wallet.
+    pub fn set_organizer(ctx: Context<SetOrganizer>, active: bool) -> Result<()> {
+        logic::set_organizer(
+            &ctx.accounts.config,
+            ctx.accounts.admin.key(),
+            &mut ctx.accounts.organizer,
+            ctx.accounts.organizer_authority.key(),
+            active,
+            ctx.bumps.organizer,
+        )
+    }
+
+    /// Creates the signer's UserAccount and credits the signup grant, once.
+    pub fn register_user(ctx: Context<RegisterUser>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
-        require!(params.close_time > now, HackOddsError::InvalidCloseTime);
-        require!(params.outcome_count >= 2, HackOddsError::InvalidOutcomeCount);
-        require!(!params.question.is_empty(), HackOddsError::InvalidQuestion);
-        require!(
-            params.question.len() <= Market::QUESTION_MAX_LEN,
-            HackOddsError::QuestionTooLong
-        );
-        require!(
-            params.market_type.len() <= Market::TYPE_MAX_LEN,
-            HackOddsError::MarketTypeTooLong
-        );
-
-        let market = &mut ctx.accounts.market;
-        market.authority = ctx.accounts.authority.key();
-        market.market_slug_hash = params.market_slug_hash;
-        market.question = params.question;
-        market.market_type = params.market_type;
-        market.close_time = params.close_time;
-        market.status = MarketStatus::Open;
-        market.outcome_count = params.outcome_count;
-        market.winning_outcome_index = None;
-        market.total_volume = 0;
-        market.mint = ctx.accounts.mint.key();
-        market.bump = ctx.bumps.market;
-        market.created_at = now;
-
-        let vault_state = &mut ctx.accounts.vault_state;
-        vault_state.market = market.key();
-        vault_state.mint = ctx.accounts.mint.key();
-        vault_state.vault_authority = ctx.accounts.vault_authority.key();
-        vault_state.vault_token_account = ctx.accounts.vault_token_account.key();
-        vault_state.vault_authority_bump = ctx.bumps.vault_authority;
-        vault_state.bump = ctx.bumps.vault_state;
-
-        emit!(MarketInitialized {
-            market: market.key(),
-            authority: market.authority,
-            mint: market.mint,
-            close_time: market.close_time,
-            outcome_count: market.outcome_count,
-        });
-
-        Ok(())
-    }
-
-    pub fn initialize_outcomes(
-        ctx: Context<InitializeOutcomes>,
-        params: InitializeOutcomeParams,
-    ) -> Result<()> {
-        let market = &ctx.accounts.market;
-        market.assert_admin(ctx.accounts.authority.key())?;
-        market.assert_open_with_time(Clock::get()?.unix_timestamp)?;
-
-        require!(
-            params.outcome_index < market.outcome_count,
-            HackOddsError::InvalidOutcomeIndex
-        );
-        require!(!params.label.is_empty(), HackOddsError::InvalidOutcomeLabel);
-        require!(
-            params.label.len() <= Outcome::LABEL_MAX_LEN,
-            HackOddsError::OutcomeLabelTooLong
-        );
-
-        let outcome = &mut ctx.accounts.outcome;
-        outcome.market = market.key();
-        outcome.outcome_index = params.outcome_index;
-        outcome.label = params.label;
-        outcome.total_shares = 0;
-        outcome.total_volume = 0;
-        outcome.bump = ctx.bumps.outcome;
-
-        emit!(OutcomeInitialized {
-            market: market.key(),
-            outcome: outcome.key(),
-            outcome_index: outcome.outcome_index,
-            label: outcome.label.clone(),
-        });
-
-        Ok(())
-    }
-
-    pub fn buy_shares(ctx: Context<BuyShares>, amount_in: u64) -> Result<()> {
-        require!(amount_in > 0, HackOddsError::InvalidAmount);
-
-        let now = Clock::get()?.unix_timestamp;
-        ctx.accounts.market.assert_open_with_time(now)?;
-
-        let price_bps = pricing::price_bps_for_shares(ctx.accounts.outcome.total_shares)?;
-        let market_key = ctx.accounts.market.key();
-        let outcome_index = ctx.accounts.outcome.outcome_index;
-
-        // shares_out = amount_in / price_per_share, represented in basis points math.
-        let shares_out = amount_in
-            .checked_mul(BPS_DENOMINATOR)
-            .ok_or(HackOddsError::MathOverflow)?
-            .checked_div(price_bps)
-            .ok_or(HackOddsError::MathOverflow)?;
-        require!(shares_out > 0, HackOddsError::TradeTooSmall);
-
-        token::transfer(ctx.accounts.transfer_to_vault_ctx(), amount_in)?;
-
-        let position = &mut ctx.accounts.position;
-        if position.user == Pubkey::default() {
-            position.user = ctx.accounts.user.key();
-            position.market = market_key;
-            position.outcome_index = outcome_index;
-            position.shares = 0;
-            position.average_cost = 0;
-            position.claimed = false;
-            position.bump = ctx.bumps.position;
-        }
-
-        let prev_shares = position.shares;
-        let new_shares = prev_shares
-            .checked_add(shares_out)
-            .ok_or(HackOddsError::MathOverflow)?;
-
-        let weighted_prev_cost = position
-            .average_cost
-            .checked_mul(prev_shares)
-            .ok_or(HackOddsError::MathOverflow)?;
-        let weighted_new_cost = price_bps
-            .checked_mul(shares_out)
-            .ok_or(HackOddsError::MathOverflow)?;
-        let blended_cost = weighted_prev_cost
-            .checked_add(weighted_new_cost)
-            .ok_or(HackOddsError::MathOverflow)?
-            .checked_div(new_shares)
-            .ok_or(HackOddsError::MathOverflow)?;
-
-        position.shares = new_shares;
-        position.average_cost = blended_cost;
-        position.claimed = false;
-
-        let outcome = &mut ctx.accounts.outcome;
-        outcome.total_shares = outcome
-            .total_shares
-            .checked_add(shares_out)
-            .ok_or(HackOddsError::MathOverflow)?;
-        outcome.total_volume = outcome
-            .total_volume
-            .checked_add(amount_in)
-            .ok_or(HackOddsError::MathOverflow)?;
-
-        let market = &mut ctx.accounts.market;
-        market.total_volume = market
-            .total_volume
-            .checked_add(amount_in)
-            .ok_or(HackOddsError::MathOverflow)?;
-
-        emit!(SharesBought {
-            market: market.key(),
-            outcome: outcome.key(),
-            user: ctx.accounts.user.key(),
-            amount_in,
-            shares_out,
-            price_bps,
-        });
-
-        Ok(())
-    }
-
-    pub fn sell_shares(ctx: Context<SellShares>, shares_in: u64) -> Result<()> {
-        require!(shares_in > 0, HackOddsError::InvalidAmount);
-
-        let now = Clock::get()?.unix_timestamp;
-        ctx.accounts.market.assert_open_with_time(now)?;
-
-        let price_bps = pricing::price_bps_for_shares(ctx.accounts.outcome.total_shares)?;
-        let amount_out = shares_in
-            .checked_mul(price_bps)
-            .ok_or(HackOddsError::MathOverflow)?
-            .checked_div(BPS_DENOMINATOR)
-            .ok_or(HackOddsError::MathOverflow)?;
-        require!(amount_out > 0, HackOddsError::TradeTooSmall);
-
-        {
-            let position = &mut ctx.accounts.position;
-            require!(position.shares >= shares_in, HackOddsError::InsufficientShares);
-            position.shares = position
-                .shares
-                .checked_sub(shares_in)
-                .ok_or(HackOddsError::MathOverflow)?;
-        }
-
-        {
-            let outcome = &mut ctx.accounts.outcome;
-            outcome.total_shares = outcome
-                .total_shares
-                .checked_sub(shares_in)
-                .ok_or(HackOddsError::MathOverflow)?;
-            outcome.total_volume = outcome
-                .total_volume
-                .checked_add(amount_out)
-                .ok_or(HackOddsError::MathOverflow)?;
-        }
-
-        let market_key = ctx.accounts.market.key();
-        let vault_authority_bump = ctx.accounts.vault_state.vault_authority_bump;
-        let vault_auth_bump_seed = [vault_authority_bump];
-        let signer_seeds: &[&[u8]] = &[
-            VAULT_AUTH_SEED,
-            market_key.as_ref(),
-            &vault_auth_bump_seed,
-        ];
-        let signer: &[&[&[u8]]] = &[signer_seeds];
-
-        token::transfer(
-            CpiContext::new_with_signer(
-                ctx.accounts.token_program.to_account_info(),
-                Transfer {
-                    from: ctx.accounts.vault_token_account.to_account_info(),
-                    to: ctx.accounts.user_token_account.to_account_info(),
-                    authority: ctx.accounts.vault_authority.to_account_info(),
-                },
-                signer,
-            ),
-            amount_out,
+        let accounts = ctx.accounts;
+        logic::register_user(
+            &mut accounts.config,
+            &mut accounts.user_account,
+            accounts.user.key(),
+            now,
+            ctx.bumps.user_account,
         )?;
-
-        emit!(SharesSold {
-            market: ctx.accounts.market.key(),
-            outcome: ctx.accounts.outcome.key(),
-            user: ctx.accounts.user.key(),
-            shares_in,
-            amount_out,
-            price_bps,
+        emit!(UserRegistered {
+            user: accounts.user.key(),
+            grant: accounts.user_account.balance,
+            total_users: accounts.config.total_users,
         });
-
         Ok(())
     }
 
+    pub fn create_market(
+        ctx: Context<CreateMarket>,
+        slug_hash: [u8; 32],
+        question: String,
+        outcome_labels: Vec<String>,
+        liquidity_b: u64,
+        close_time: i64,
+    ) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
+        let accounts = ctx.accounts;
+        let subsidy = logic::create_market(
+            &mut accounts.config,
+            accounts.creator.key(),
+            accounts.organizer.as_deref().map(|o| &**o),
+            &mut accounts.market,
+            logic::CreateMarketArgs {
+                slug_hash,
+                question,
+                outcome_labels,
+                liquidity_b,
+                close_time,
+            },
+            now,
+            ctx.bumps.market,
+        )?;
+        let market = &accounts.market;
+        emit!(MarketCreated {
+            market: market.key(),
+            creator: market.creator,
+            slug_hash,
+            question: market.question.clone(),
+            outcome_labels: market.outcome_labels.clone(),
+            liquidity_b,
+            subsidy,
+            close_time,
+        });
+        Ok(())
+    }
+
+    /// Buys `shares` micro-shares of `outcome`, paying at most `max_cost` micro-credits.
+    pub fn buy(ctx: Context<Buy>, outcome: u8, shares: u64, max_cost: u64) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
+        let accounts = ctx.accounts;
+        let market_key = accounts.market.key();
+        let user_key = accounts.user.key();
+        logic::ensure_position(
+            &mut accounts.position,
+            market_key,
+            user_key,
+            accounts.market.q.len(),
+            ctx.bumps.position,
+        )?;
+        let cost = logic::buy(
+            &mut accounts.market,
+            &mut accounts.position,
+            &mut accounts.user_account,
+            outcome,
+            shares,
+            max_cost,
+            now,
+        )?;
+        emit!(Traded {
+            market: market_key,
+            user: user_key,
+            outcome,
+            side: TradeSide::Buy,
+            shares,
+            amount: cost,
+            q_after: accounts.market.q.clone(),
+            pool_after: accounts.market.pool,
+        });
+        Ok(())
+    }
+
+    /// Sells `shares` micro-shares of `outcome`, receiving at least `min_proceeds` micro-credits.
+    pub fn sell(ctx: Context<Sell>, outcome: u8, shares: u64, min_proceeds: u64) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
+        let accounts = ctx.accounts;
+        let proceeds = logic::sell(
+            &mut accounts.market,
+            &mut accounts.position,
+            &mut accounts.user_account,
+            outcome,
+            shares,
+            min_proceeds,
+            now,
+        )?;
+        emit!(Traded {
+            market: accounts.market.key(),
+            user: accounts.user.key(),
+            outcome,
+            side: TradeSide::Sell,
+            shares,
+            amount: proceeds,
+            q_after: accounts.market.q.clone(),
+            pool_after: accounts.market.pool,
+        });
+        Ok(())
+    }
+
+    /// Creator or admin any time; anyone once close_time has passed.
     pub fn close_market(ctx: Context<CloseMarket>) -> Result<()> {
-        let market = &mut ctx.accounts.market;
-        market.assert_admin(ctx.accounts.authority.key())?;
-        require!(market.status == MarketStatus::Open, HackOddsError::InvalidMarketState);
-
-        market.status = MarketStatus::Closed;
-
-        emit!(MarketClosed {
-            market: market.key(),
-            authority: ctx.accounts.authority.key(),
-            closed_at: Clock::get()?.unix_timestamp,
-        });
-
-        Ok(())
-    }
-
-    pub fn resolve_market(ctx: Context<ResolveMarket>, winning_outcome_index: u8) -> Result<()> {
-        let market = &mut ctx.accounts.market;
-        market.assert_admin(ctx.accounts.authority.key())?;
-        require!(
-            market.status == MarketStatus::Closed,
-            HackOddsError::InvalidMarketState
-        );
-        require!(
-            winning_outcome_index < market.outcome_count,
-            HackOddsError::InvalidOutcomeIndex
-        );
-
-        market.winning_outcome_index = Some(winning_outcome_index);
-        market.status = MarketStatus::Resolved;
-
-        emit!(MarketResolved {
-            market: market.key(),
-            authority: ctx.accounts.authority.key(),
-            winning_outcome_index,
-            resolved_at: Clock::get()?.unix_timestamp,
-        });
-
-        Ok(())
-    }
-
-    pub fn claim_payout(ctx: Context<ClaimPayout>) -> Result<()> {
-        let market = &ctx.accounts.market;
-        require!(
-            market.status == MarketStatus::Resolved,
-            HackOddsError::MarketNotResolved
-        );
-
-        let winner = market
-            .winning_outcome_index
-            .ok_or(HackOddsError::MarketNotResolved)?;
-
-        let position = &mut ctx.accounts.position;
-        require!(!position.claimed, HackOddsError::AlreadyClaimed);
-        require!(position.outcome_index == winner, HackOddsError::NotWinningPosition);
-        require!(position.shares > 0, HackOddsError::NoClaimableShares);
-
-        // Hackathon-simple settlement: 1 share => 1 SHC token unit.
-        // TODO: Upgrade to richer payout curves after hackathon demo.
-        let payout_amount = {
-            let position = &mut ctx.accounts.position;
-            let payout_amount = position.shares;
-            position.claimed = true;
-            position.shares = 0;
-            payout_amount
-        };
-
-        let market_key = ctx.accounts.market.key();
-        let vault_authority_bump = ctx.accounts.vault_state.vault_authority_bump;
-        let vault_auth_bump_seed = [vault_authority_bump];
-        let signer_seeds: &[&[u8]] = &[
-            VAULT_AUTH_SEED,
-            market_key.as_ref(),
-            &vault_auth_bump_seed,
-        ];
-        let signer: &[&[&[u8]]] = &[signer_seeds];
-
-        token::transfer(
-            CpiContext::new_with_signer(
-                ctx.accounts.token_program.to_account_info(),
-                Transfer {
-                    from: ctx.accounts.vault_token_account.to_account_info(),
-                    to: ctx.accounts.user_token_account.to_account_info(),
-                    authority: ctx.accounts.vault_authority.to_account_info(),
-                },
-                signer,
-            ),
-            payout_amount,
+        let now = Clock::get()?.unix_timestamp;
+        let accounts = ctx.accounts;
+        logic::close_market(
+            &mut accounts.market,
+            accounts.config.admin,
+            accounts.authority.key(),
+            now,
         )?;
-
-        emit!(PayoutClaimed {
-            market: market.key(),
-            user: ctx.accounts.user.key(),
-            outcome_index: winner,
-            payout_amount,
+        emit!(MarketClosed {
+            market: accounts.market.key(),
+            closed_by: accounts.authority.key(),
+            closed_at: now,
         });
-
         Ok(())
     }
-}
 
-mod pricing {
-    use super::*;
-
-    pub fn price_bps_for_shares(total_shares: u64) -> Result<u64> {
-        // Deterministic linear model for hackathon demos.
-        // price_bps = base + step * (total_shares / bucket)
-        // TODO: Consider bounded LMSR-style approximation for better market dynamics.
-        let bucketed = total_shares
-            .checked_div(PRICE_SHARE_BUCKET)
-            .ok_or(HackOddsError::MathOverflow)?;
-        let dynamic_component = bucketed
-            .checked_mul(PRICE_STEP_BPS)
-            .ok_or(HackOddsError::MathOverflow)?;
-        BASE_PRICE_BPS
-            .checked_add(dynamic_component)
-            .ok_or(HackOddsError::MathOverflow)
-            .map_err(Into::into)
+    /// Creator or admin, once the market is Closed.
+    pub fn resolve_market(ctx: Context<ResolveMarket>, winning_outcome: u8) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
+        let accounts = ctx.accounts;
+        logic::resolve_market(
+            &mut accounts.market,
+            accounts.config.admin,
+            accounts.authority.key(),
+            winning_outcome,
+            now,
+        )?;
+        emit!(MarketResolved {
+            market: accounts.market.key(),
+            resolved_by: accounts.authority.key(),
+            winning_outcome,
+            resolved_at: now,
+        });
+        Ok(())
     }
-}
 
-#[derive(AnchorSerialize, AnchorDeserialize, Clone)]
-pub struct InitializeMarketParams {
-    pub market_slug_hash: [u8; 32],
-    pub question: String,
-    pub market_type: String,
-    pub close_time: i64,
-    pub outcome_count: u8,
-}
-
-#[derive(AnchorSerialize, AnchorDeserialize, Clone)]
-pub struct InitializeOutcomeParams {
-    pub outcome_index: u8,
-    pub label: String,
+    /// Pays one credit per winning share into the user's balance.
+    pub fn claim(ctx: Context<Claim>) -> Result<()> {
+        let accounts = ctx.accounts;
+        let (outcome, payout) = logic::claim(
+            &mut accounts.market,
+            &mut accounts.position,
+            &mut accounts.user_account,
+        )?;
+        emit!(Claimed {
+            market: accounts.market.key(),
+            user: accounts.user.key(),
+            outcome,
+            payout,
+        });
+        Ok(())
+    }
 }
 
 #[derive(Accounts)]
 pub struct InitializeConfig<'info> {
     #[account(mut)]
+    pub payer: Signer<'info>,
+
+    /// Must be the program's upgrade authority.
     pub authority: Signer<'info>,
 
     #[account(
-        init_if_needed,
-        payer = authority,
-        space = 8 + Config::MAX_SIZE,
+        init,
+        payer = payer,
+        space = 8 + Config::INIT_SPACE,
         seeds = [CONFIG_SEED],
         bump
     )]
     pub config: Account<'info, Config>,
 
+    #[account(
+        constraint = program.programdata_address()? == Some(program_data.key()) @ HackOddsError::Unauthorized
+    )]
+    pub program: Program<'info, crate::program::HackOdds>,
+
+    #[account(
+        constraint = program_data.upgrade_authority_address == Some(authority.key()) @ HackOddsError::Unauthorized
+    )]
+    pub program_data: Account<'info, ProgramData>,
+
     pub system_program: Program<'info, System>,
 }
 
 #[derive(Accounts)]
-#[instruction(params: InitializeMarketParams)]
-pub struct InitializeMarket<'info> {
+pub struct SetOrganizer<'info> {
     #[account(mut)]
-    pub authority: Signer<'info>,
+    pub payer: Signer<'info>,
 
-    pub mint: Box<Account<'info, Mint>>,
+    pub admin: Signer<'info>,
+
+    #[account(
+        seeds = [CONFIG_SEED],
+        bump = config.bump,
+        has_one = admin @ HackOddsError::Unauthorized
+    )]
+    pub config: Account<'info, Config>,
+
+    /// CHECK: only its address is used, as the organizer's wallet.
+    pub organizer_authority: UncheckedAccount<'info>,
+
+    #[account(
+        init_if_needed,
+        payer = payer,
+        space = 8 + Organizer::INIT_SPACE,
+        seeds = [ORGANIZER_SEED, organizer_authority.key().as_ref()],
+        bump
+    )]
+    pub organizer: Account<'info, Organizer>,
+
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct RegisterUser<'info> {
+    #[account(mut)]
+    pub payer: Signer<'info>,
+
+    pub user: Signer<'info>,
+
+    #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Account<'info, Config>,
 
     #[account(
         init,
-        payer = authority,
-        space = 8 + Market::MAX_SIZE,
-        seeds = [MARKET_SEED, params.market_slug_hash.as_ref()],
+        payer = payer,
+        space = 8 + UserAccount::INIT_SPACE,
+        seeds = [USER_SEED, user.key().as_ref()],
+        bump
+    )]
+    pub user_account: Account<'info, UserAccount>,
+
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+#[instruction(slug_hash: [u8; 32])]
+pub struct CreateMarket<'info> {
+    #[account(mut)]
+    pub payer: Signer<'info>,
+
+    /// Admin, or a wallet with an active Organizer account.
+    pub creator: Signer<'info>,
+
+    #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Box<Account<'info, Config>>,
+
+    /// The creator's Organizer PDA, or null when the creator is the admin.
+    #[account(
+        seeds = [ORGANIZER_SEED, creator.key().as_ref()],
+        bump = organizer.bump
+    )]
+    pub organizer: Option<Box<Account<'info, Organizer>>>,
+
+    #[account(
+        init,
+        payer = payer,
+        space = 8 + Market::INIT_SPACE,
+        seeds = [MARKET_SEED, slug_hash.as_ref()],
         bump
     )]
     pub market: Box<Account<'info, Market>>,
 
-    #[account(
-        seeds = [VAULT_AUTH_SEED, market.key().as_ref()],
-        bump
-    )]
-    /// CHECK: PDA authority only signs SPL transfers from vault.
-    pub vault_authority: UncheckedAccount<'info>,
-
-    #[account(
-        init,
-        payer = authority,
-        associated_token::mint = mint,
-        associated_token::authority = vault_authority
-    )]
-    pub vault_token_account: Box<Account<'info, TokenAccount>>,
-
-    #[account(
-        init,
-        payer = authority,
-        space = 8 + VaultState::MAX_SIZE,
-        seeds = [VAULT_STATE_SEED, market.key().as_ref()],
-        bump
-    )]
-    pub vault_state: Box<Account<'info, VaultState>>,
-
-    pub system_program: Program<'info, System>,
-    pub token_program: Program<'info, Token>,
-    pub associated_token_program: Program<'info, AssociatedToken>,
-}
-
-#[derive(Accounts)]
-#[instruction(params: InitializeOutcomeParams)]
-pub struct InitializeOutcomes<'info> {
-    #[account(mut)]
-    pub authority: Signer<'info>,
-
-    #[account(
-        mut,
-        has_one = authority,
-        seeds = [MARKET_SEED, market.market_slug_hash.as_ref()],
-        bump = market.bump
-    )]
-    pub market: Account<'info, Market>,
-
-    #[account(
-        init,
-        payer = authority,
-        space = 8 + Outcome::MAX_SIZE,
-        seeds = [OUTCOME_SEED, market.key().as_ref(), &[params.outcome_index]],
-        bump
-    )]
-    pub outcome: Account<'info, Outcome>,
-
     pub system_program: Program<'info, System>,
 }
 
 #[derive(Accounts)]
-pub struct BuyShares<'info> {
+pub struct Buy<'info> {
     #[account(mut)]
+    pub payer: Signer<'info>,
+
     pub user: Signer<'info>,
 
     #[account(
         mut,
-        seeds = [MARKET_SEED, market.market_slug_hash.as_ref()],
+        seeds = [USER_SEED, user.key().as_ref()],
+        bump = user_account.bump,
+        constraint = user_account.authority == user.key() @ HackOddsError::Unauthorized
+    )]
+    pub user_account: Box<Account<'info, UserAccount>>,
+
+    #[account(
+        mut,
+        seeds = [MARKET_SEED, market.slug_hash.as_ref()],
         bump = market.bump
     )]
     pub market: Box<Account<'info, Market>>,
 
     #[account(
-        mut,
-        seeds = [OUTCOME_SEED, market.key().as_ref(), &[outcome.outcome_index]],
-        bump = outcome.bump
-    )]
-    pub outcome: Box<Account<'info, Outcome>>,
-
-    #[account(
-        mut,
-        seeds = [VAULT_STATE_SEED, market.key().as_ref()],
-        bump = vault_state.bump,
-        constraint = vault_state.market == market.key() @ HackOddsError::InvalidVaultState,
-        constraint = vault_state.mint == market.mint @ HackOddsError::InvalidMint,
-        constraint = vault_state.vault_token_account == vault_token_account.key() @ HackOddsError::InvalidVaultState,
-        constraint = vault_state.vault_authority == vault_authority.key() @ HackOddsError::InvalidVaultState
-    )]
-    pub vault_state: Box<Account<'info, VaultState>>,
-
-    #[account(
         init_if_needed,
-        payer = user,
-        space = 8 + Position::MAX_SIZE,
-        seeds = [
-            POSITION_SEED,
-            user.key().as_ref(),
-            market.key().as_ref(),
-            &[outcome.outcome_index]
-        ],
+        payer = payer,
+        space = 8 + Position::INIT_SPACE,
+        seeds = [POSITION_SEED, market.key().as_ref(), user.key().as_ref()],
         bump
     )]
     pub position: Box<Account<'info, Position>>,
 
-    #[account(
-        mut,
-        token::mint = mint,
-        token::authority = user
-    )]
-    pub user_token_account: Box<Account<'info, TokenAccount>>,
-
-    #[account(
-        mut,
-        token::mint = mint,
-        token::authority = vault_authority
-    )]
-    pub vault_token_account: Box<Account<'info, TokenAccount>>,
-
-    #[account(
-        seeds = [VAULT_AUTH_SEED, market.key().as_ref()],
-        bump = vault_state.vault_authority_bump
-    )]
-    /// CHECK: PDA authority only signs SPL transfers from vault.
-    pub vault_authority: UncheckedAccount<'info>,
-
-    #[account(address = market.mint)]
-    pub mint: Box<Account<'info, Mint>>,
-
     pub system_program: Program<'info, System>,
-    pub token_program: Program<'info, Token>,
-    pub associated_token_program: Program<'info, AssociatedToken>,
-    pub rent: Sysvar<'info, Rent>,
-}
-
-impl<'info> BuyShares<'info> {
-    fn transfer_to_vault_ctx(&self) -> CpiContext<'_, '_, '_, 'info, Transfer<'info>> {
-        CpiContext::new(
-            self.token_program.to_account_info(),
-            Transfer {
-                from: self.user_token_account.to_account_info(),
-                to: self.vault_token_account.to_account_info(),
-                authority: self.user.to_account_info(),
-            },
-        )
-    }
 }
 
 #[derive(Accounts)]
-pub struct SellShares<'info> {
-    #[account(mut)]
+pub struct Sell<'info> {
+    pub payer: Signer<'info>,
+
     pub user: Signer<'info>,
 
     #[account(
-        seeds = [MARKET_SEED, market.market_slug_hash.as_ref()],
+        mut,
+        seeds = [USER_SEED, user.key().as_ref()],
+        bump = user_account.bump,
+        constraint = user_account.authority == user.key() @ HackOddsError::Unauthorized
+    )]
+    pub user_account: Box<Account<'info, UserAccount>>,
+
+    #[account(
+        mut,
+        seeds = [MARKET_SEED, market.slug_hash.as_ref()],
         bump = market.bump
     )]
-    pub market: Account<'info, Market>,
+    pub market: Box<Account<'info, Market>>,
 
     #[account(
         mut,
-        seeds = [OUTCOME_SEED, market.key().as_ref(), &[outcome.outcome_index]],
-        bump = outcome.bump
+        seeds = [POSITION_SEED, market.key().as_ref(), user.key().as_ref()],
+        bump = position.bump,
+        constraint = position.owner == user.key() @ HackOddsError::Unauthorized,
+        constraint = position.market == market.key() @ HackOddsError::Unauthorized
     )]
-    pub outcome: Account<'info, Outcome>,
-
-    #[account(
-        mut,
-        seeds = [VAULT_STATE_SEED, market.key().as_ref()],
-        bump = vault_state.bump,
-        constraint = vault_state.market == market.key() @ HackOddsError::InvalidVaultState,
-        constraint = vault_state.mint == market.mint @ HackOddsError::InvalidMint,
-        constraint = vault_state.vault_token_account == vault_token_account.key() @ HackOddsError::InvalidVaultState,
-        constraint = vault_state.vault_authority == vault_authority.key() @ HackOddsError::InvalidVaultState
-    )]
-    pub vault_state: Account<'info, VaultState>,
-
-    #[account(
-        mut,
-        seeds = [
-            POSITION_SEED,
-            user.key().as_ref(),
-            market.key().as_ref(),
-            &[outcome.outcome_index]
-        ],
-        bump = position.bump
-    )]
-    pub position: Account<'info, Position>,
-
-    #[account(
-        mut,
-        token::mint = mint,
-        token::authority = user
-    )]
-    pub user_token_account: Account<'info, TokenAccount>,
-
-    #[account(
-        mut,
-        token::mint = mint,
-        token::authority = vault_authority
-    )]
-    pub vault_token_account: Account<'info, TokenAccount>,
-
-    #[account(
-        seeds = [VAULT_AUTH_SEED, market.key().as_ref()],
-        bump = vault_state.vault_authority_bump
-    )]
-    /// CHECK: PDA authority only signs SPL transfers from vault.
-    pub vault_authority: UncheckedAccount<'info>,
-
-    #[account(address = market.mint)]
-    pub mint: Account<'info, Mint>,
-
-    pub token_program: Program<'info, Token>,
+    pub position: Box<Account<'info, Position>>,
 }
 
 #[derive(Accounts)]
 pub struct CloseMarket<'info> {
+    pub payer: Signer<'info>,
+
+    /// Creator or admin, or anyone after close_time.
     pub authority: Signer<'info>,
 
-    #[account(
-        seeds = [CONFIG_SEED],
-        bump = config.bump,
-        constraint = config.admin == authority.key() @ HackOddsError::Unauthorized
-    )]
-    pub config: Account<'info, Config>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Box<Account<'info, Config>>,
 
     #[account(
         mut,
-        has_one = authority,
-        seeds = [MARKET_SEED, market.market_slug_hash.as_ref()],
+        seeds = [MARKET_SEED, market.slug_hash.as_ref()],
         bump = market.bump
     )]
-    pub market: Account<'info, Market>,
+    pub market: Box<Account<'info, Market>>,
 }
 
 #[derive(Accounts)]
 pub struct ResolveMarket<'info> {
+    pub payer: Signer<'info>,
+
+    /// Creator or admin.
     pub authority: Signer<'info>,
 
-    #[account(
-        seeds = [CONFIG_SEED],
-        bump = config.bump,
-        constraint = config.admin == authority.key() @ HackOddsError::Unauthorized
-    )]
-    pub config: Account<'info, Config>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Box<Account<'info, Config>>,
 
     #[account(
         mut,
-        has_one = authority,
-        seeds = [MARKET_SEED, market.market_slug_hash.as_ref()],
+        seeds = [MARKET_SEED, market.slug_hash.as_ref()],
         bump = market.bump
     )]
-    pub market: Account<'info, Market>,
+    pub market: Box<Account<'info, Market>>,
 }
 
 #[derive(Accounts)]
-pub struct ClaimPayout<'info> {
-    #[account(mut)]
+pub struct Claim<'info> {
+    pub payer: Signer<'info>,
+
     pub user: Signer<'info>,
 
     #[account(
-        seeds = [MARKET_SEED, market.market_slug_hash.as_ref()],
+        mut,
+        seeds = [USER_SEED, user.key().as_ref()],
+        bump = user_account.bump,
+        constraint = user_account.authority == user.key() @ HackOddsError::Unauthorized
+    )]
+    pub user_account: Box<Account<'info, UserAccount>>,
+
+    #[account(
+        mut,
+        seeds = [MARKET_SEED, market.slug_hash.as_ref()],
         bump = market.bump
     )]
-    pub market: Account<'info, Market>,
+    pub market: Box<Account<'info, Market>>,
 
     #[account(
         mut,
-        seeds = [VAULT_STATE_SEED, market.key().as_ref()],
-        bump = vault_state.bump,
-        constraint = vault_state.market == market.key() @ HackOddsError::InvalidVaultState,
-        constraint = vault_state.mint == market.mint @ HackOddsError::InvalidMint,
-        constraint = vault_state.vault_token_account == vault_token_account.key() @ HackOddsError::InvalidVaultState,
-        constraint = vault_state.vault_authority == vault_authority.key() @ HackOddsError::InvalidVaultState
+        seeds = [POSITION_SEED, market.key().as_ref(), user.key().as_ref()],
+        bump = position.bump,
+        constraint = position.owner == user.key() @ HackOddsError::Unauthorized,
+        constraint = position.market == market.key() @ HackOddsError::Unauthorized
     )]
-    pub vault_state: Account<'info, VaultState>,
-
-    #[account(
-        mut,
-        seeds = [
-            POSITION_SEED,
-            user.key().as_ref(),
-            market.key().as_ref(),
-            &[position.outcome_index]
-        ],
-        bump = position.bump
-    )]
-    pub position: Account<'info, Position>,
-
-    #[account(
-        mut,
-        token::mint = mint,
-        token::authority = user
-    )]
-    pub user_token_account: Account<'info, TokenAccount>,
-
-    #[account(
-        mut,
-        token::mint = mint,
-        token::authority = vault_authority
-    )]
-    pub vault_token_account: Account<'info, TokenAccount>,
-
-    #[account(
-        seeds = [VAULT_AUTH_SEED, market.key().as_ref()],
-        bump = vault_state.vault_authority_bump
-    )]
-    /// CHECK: PDA authority only signs SPL transfers from vault.
-    pub vault_authority: UncheckedAccount<'info>,
-
-    #[account(address = market.mint)]
-    pub mint: Account<'info, Mint>,
-
-    pub token_program: Program<'info, Token>,
-}
-
-#[account]
-pub struct Config {
-    pub admin: Pubkey,
-    pub bump: u8,
-}
-
-impl Config {
-    pub const MAX_SIZE: usize = 32 + 1;
-}
-
-#[account]
-pub struct Market {
-    pub authority: Pubkey,
-    pub market_slug_hash: [u8; 32],
-    pub question: String,
-    pub market_type: String,
-    pub close_time: i64,
-    pub status: MarketStatus,
-    pub outcome_count: u8,
-    pub winning_outcome_index: Option<u8>,
-    pub total_volume: u64,
-    pub mint: Pubkey,
-    pub bump: u8,
-    pub created_at: i64,
-}
-
-impl Market {
-    // NOTE: Question and market_type are capped for explicit account sizing.
-    pub const QUESTION_MAX_LEN: usize = 280;
-    pub const TYPE_MAX_LEN: usize = 32;
-    pub const MAX_SIZE: usize =
-        32 + 32 + (4 + Self::QUESTION_MAX_LEN) + (4 + Self::TYPE_MAX_LEN) + 8 + 1 + 1
-            + (1 + 1)
-            + 8
-            + 32
-            + 1
-            + 8;
-
-    fn assert_open_with_time(&self, now: i64) -> Result<()> {
-        require!(self.status == MarketStatus::Open, HackOddsError::MarketNotOpen);
-        require!(now <= self.close_time, HackOddsError::MarketClosed);
-        Ok(())
-    }
-
-    fn assert_admin(&self, authority: Pubkey) -> Result<()> {
-        require_keys_eq!(self.authority, authority, HackOddsError::Unauthorized);
-        Ok(())
-    }
-}
-
-#[account]
-pub struct VaultState {
-    pub market: Pubkey,
-    pub mint: Pubkey,
-    pub vault_authority: Pubkey,
-    pub vault_token_account: Pubkey,
-    pub vault_authority_bump: u8,
-    pub bump: u8,
-}
-
-impl VaultState {
-    pub const MAX_SIZE: usize = 32 + 32 + 32 + 32 + 1 + 1;
-}
-
-#[account]
-pub struct Outcome {
-    pub market: Pubkey,
-    pub outcome_index: u8,
-    pub label: String,
-    pub total_shares: u64,
-    pub total_volume: u64,
-    pub bump: u8,
-}
-
-impl Outcome {
-    pub const LABEL_MAX_LEN: usize = 64;
-    pub const MAX_SIZE: usize = 32 + 1 + (4 + Self::LABEL_MAX_LEN) + 8 + 8 + 1;
-}
-
-#[account]
-pub struct Position {
-    pub user: Pubkey,
-    pub market: Pubkey,
-    pub outcome_index: u8,
-    pub shares: u64,
-    pub average_cost: u64,
-    pub claimed: bool,
-    pub bump: u8,
-}
-
-impl Position {
-    pub const MAX_SIZE: usize = 32 + 32 + 1 + 8 + 8 + 1 + 1;
-}
-
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq)]
-pub enum MarketStatus {
-    Open,
-    Closed,
-    Resolved,
-}
-
-#[event]
-pub struct MarketInitialized {
-    pub market: Pubkey,
-    pub authority: Pubkey,
-    pub mint: Pubkey,
-    pub close_time: i64,
-    pub outcome_count: u8,
-}
-
-#[event]
-pub struct OutcomeInitialized {
-    pub market: Pubkey,
-    pub outcome: Pubkey,
-    pub outcome_index: u8,
-    pub label: String,
-}
-
-#[event]
-pub struct SharesBought {
-    pub market: Pubkey,
-    pub outcome: Pubkey,
-    pub user: Pubkey,
-    pub amount_in: u64,
-    pub shares_out: u64,
-    pub price_bps: u64,
-}
-
-#[event]
-pub struct SharesSold {
-    pub market: Pubkey,
-    pub outcome: Pubkey,
-    pub user: Pubkey,
-    pub shares_in: u64,
-    pub amount_out: u64,
-    pub price_bps: u64,
-}
-
-#[event]
-pub struct MarketClosed {
-    pub market: Pubkey,
-    pub authority: Pubkey,
-    pub closed_at: i64,
-}
-
-#[event]
-pub struct MarketResolved {
-    pub market: Pubkey,
-    pub authority: Pubkey,
-    pub winning_outcome_index: u8,
-    pub resolved_at: i64,
-}
-
-#[event]
-pub struct PayoutClaimed {
-    pub market: Pubkey,
-    pub user: Pubkey,
-    pub outcome_index: u8,
-    pub payout_amount: u64,
-}
-
-#[error_code]
-pub enum HackOddsError {
-    #[msg("Unauthorized")]
-    Unauthorized,
-    #[msg("Invalid close time")]
-    InvalidCloseTime,
-    #[msg("Invalid question")]
-    InvalidQuestion,
-    #[msg("Question exceeds max length")]
-    QuestionTooLong,
-    #[msg("Market type exceeds max length")]
-    MarketTypeTooLong,
-    #[msg("Invalid outcome count")]
-    InvalidOutcomeCount,
-    #[msg("Invalid outcome index")]
-    InvalidOutcomeIndex,
-    #[msg("Invalid outcome label")]
-    InvalidOutcomeLabel,
-    #[msg("Outcome label exceeds max length")]
-    OutcomeLabelTooLong,
-    #[msg("Market is not open")]
-    MarketNotOpen,
-    #[msg("Market is closed for trading")]
-    MarketClosed,
-    #[msg("Market is not resolved")]
-    MarketNotResolved,
-    #[msg("Invalid market state")]
-    InvalidMarketState,
-    #[msg("Invalid trade amount")]
-    InvalidAmount,
-    #[msg("Trade too small for current price")]
-    TradeTooSmall,
-    #[msg("Insufficient shares")]
-    InsufficientShares,
-    #[msg("Position already claimed")]
-    AlreadyClaimed,
-    #[msg("Position is not for the winning outcome")]
-    NotWinningPosition,
-    #[msg("No claimable shares")]
-    NoClaimableShares,
-    #[msg("Invalid vault state")]
-    InvalidVaultState,
-    #[msg("Invalid mint")]
-    InvalidMint,
-    #[msg("Math overflow")]
-    MathOverflow,
+    pub position: Box<Account<'info, Position>>,
 }

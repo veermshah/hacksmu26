@@ -236,7 +236,13 @@ mod tests {
             let x = i as i128 * 7_919_000_000; // 0 .. ~31.7
             let got = f(exp_neg(x));
             let want = (-f(x)).exp();
-            assert!((got - want).abs() < 1.5e-12, "x={} got={} want={}", f(x), got, want);
+            assert!(
+                (got - want).abs() < 1.5e-12,
+                "x={} got={} want={}",
+                f(x),
+                got,
+                want
+            );
         }
         assert_eq!(exp_neg(100 * SCALE), 0);
         assert_eq!(exp_neg(i128::MAX / 4), 0);
@@ -262,7 +268,13 @@ mod tests {
             let got = ln_fp(y).unwrap();
             assert!(got >= 0);
             let want = f(y).ln();
-            assert!((f(got) - want).abs() < 2e-12, "y={} got={} want={}", f(y), f(got), want);
+            assert!(
+                (f(got) - want).abs() < 2e-12,
+                "y={} got={} want={}",
+                f(y),
+                f(got),
+                want
+            );
         }
         assert!(ln_fp(SCALE - 1).is_err());
     }
@@ -270,10 +282,24 @@ mod tests {
     #[test]
     fn subsidy_is_ceil_b_ln_n() {
         for n in 2..=8usize {
-            for b in [1u64, 7, 1_000_000, 50_000_000, 123_456_789, 1_000_000_000_000] {
+            for b in [
+                1u64,
+                7,
+                1_000_000,
+                50_000_000,
+                123_456_789,
+                1_000_000_000_000,
+            ] {
                 let s = subsidy(b, n).unwrap();
                 let want = (b as f64) * (n as f64).ln();
-                assert!((s as f64 - want).abs() <= 1.0 + want * 1e-10, "b={} n={} s={} want={}", b, n, s, want);
+                assert!(
+                    (s as f64 - want).abs() <= 1.0 + want * 1e-10,
+                    "b={} n={} s={} want={}",
+                    b,
+                    n,
+                    s,
+                    want
+                );
                 assert!(s as f64 >= want - want * 1e-11);
             }
         }

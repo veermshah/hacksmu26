@@ -35,6 +35,26 @@ pub fn check_pool_invariant(market: &Market) -> Result<()> {
     Ok(())
 }
 
+/// `initialize_config` may only be run by the program's upgrade authority, as
+/// recorded in the program's ProgramData account. `programdata_address` is
+/// what the program account points to; the rest comes from the account passed in.
+pub fn assert_upgrade_authority(
+    programdata_address: Option<Pubkey>,
+    program_data_key: Pubkey,
+    upgrade_authority: Option<Pubkey>,
+    signer: Pubkey,
+) -> Result<()> {
+    require!(
+        programdata_address == Some(program_data_key),
+        HackOddsError::Unauthorized
+    );
+    require!(
+        upgrade_authority == Some(signer),
+        HackOddsError::Unauthorized
+    );
+    Ok(())
+}
+
 pub fn initialize_config(
     config: &mut Config,
     admin: Pubkey,
@@ -77,6 +97,12 @@ pub fn register_user(
     now: i64,
     bump: u8,
 ) -> Result<()> {
+    // `init` already refuses an existing account; this is a second lock.
+    require_keys_eq!(
+        user.authority,
+        Pubkey::default(),
+        HackOddsError::Unauthorized
+    );
     user.authority = authority;
     user.balance = config.signup_grant;
     user.total_volume = 0;
@@ -158,7 +184,10 @@ fn assert_tradable(market: &Market, outcome: u8, shares: u64, now: i64) -> Resul
         market.status == MarketStatus::Open,
         HackOddsError::MarketNotOpen
     );
-    require!(now < market.close_time, HackOddsError::MarketClosedForTrading);
+    require!(
+        now < market.close_time,
+        HackOddsError::MarketClosedForTrading
+    );
     let i = outcome as usize;
     require!(i < market.q.len(), HackOddsError::InvalidOutcome);
     Ok(i)

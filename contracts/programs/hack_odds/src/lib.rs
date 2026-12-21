@@ -32,6 +32,12 @@ pub mod hack_odds {
         signup_grant: u64,
         max_liquidity_b: u64,
     ) -> Result<()> {
+        logic::assert_upgrade_authority(
+            ctx.accounts.program.programdata_address()?,
+            ctx.accounts.program_data.key(),
+            ctx.accounts.program_data.upgrade_authority_address,
+            ctx.accounts.authority.key(),
+        )?;
         logic::initialize_config(
             &mut ctx.accounts.config,
             ctx.accounts.authority.key(),
@@ -245,14 +251,10 @@ pub struct InitializeConfig<'info> {
     )]
     pub config: Account<'info, Config>,
 
-    #[account(
-        constraint = program.programdata_address()? == Some(program_data.key()) @ HackOddsError::Unauthorized
-    )]
+    /// This program. Its ProgramData address is checked in the handler.
     pub program: Program<'info, crate::program::HackOdds>,
 
-    #[account(
-        constraint = program_data.upgrade_authority_address == Some(authority.key()) @ HackOddsError::Unauthorized
-    )]
+    /// This program's ProgramData; its upgrade authority must be `authority`.
     pub program_data: Account<'info, ProgramData>,
 
     pub system_program: Program<'info, System>,

@@ -1,163 +1,197 @@
 /**
- * LMSR pricing in exact integer math, mirrored by programs/hack_odds/src/lmsr.rs.
+ * LMSR pricing in exact integer math: a line-for-line port of
+ * contracts/programs/hack_odds/src/lmsr.rs, checked against docs/lmsr-vectors.json.
  *
- * Units (spec "Units"): credits and shares are both 6-decimal integers
- * (micro-credits / micro-shares). `b` is the liquidity parameter in micro-credits.
+ * Units (spec "Units"): credits and shares are 6-decimal integers (micro-credits /
+ * micro-shares). `b` is the liquidity parameter in micro-credits. Fixed-point values
+ * (`*_fp`) use SCALE = 1e12; exp/ln internals run at HP = 1e18.
  *
- * Internals use fixed point with SCALE = 1e12 (i128 in Rust, bigint here):
- *   x_i   = floor(q_i * SCALE / b)                       (q_i / b in fixed point)
- *   m     = max_i x_i
- *   S     = sum_i expFp(x_i - m)                          (every argument <= 0, so S in [SCALE, n*SCALE])
- *   Cfp   = b * (m + lnFp(S))                             (C(q) in micro-credits * SCALE)
- *   cost(buy d of i)      = ceil((Cfp(q + d e_i) - Cfp(q)) / SCALE)
- *   proceeds(sell d of i) = floor((Cfp(q) - Cfp(q - d e_i)) / SCALE)
- *   price_i (fixed)       = floor(expFp(x_i - m) * SCALE / S)
- *
- * expFp(x), x <= 0: 0 when x < -EXP_CUTOFF; else k = floor(-x / LN2), r = x + k*LN2 in (-LN2, 0],
- *   exp(r) by Taylor series (term_{i} = trunc(term_{i-1} * r / (i * SCALE)), stop at term == 0),
- *   result = exp(r) >> k.
- * lnFp(s), s >= SCALE: k = bitlen(floor(s / SCALE)) - 1, y = s >> k in [SCALE, 2*SCALE),
- *   z = floor((y - SCALE) * SCALE / (y + SCALE)), ln(y) = 2 * sum_{j>=0} z^(2j+1) / (2j+1)
- *   (each power truncated to SCALE after multiplying, stop at term == 0), result = k*LN2 + ln(y).
+ *   m       = max_i q_i
+ *   S       = sum_i expNeg((m - q_i) * SCALE / b)          (S in [SCALE, n*SCALE])
+ *   costFp  = m * SCALE + b * lnFp(S)                       (C(q) in micro-credits * SCALE)
+ *   buy     = max(1, ceil((costFp(q + d e_i) - costFp(q)) / SCALE))
+ *   sell    = floor((costFp(q) - costFp(q - d e_i)) / SCALE), 0 if negative
+ *   price_i = expNeg((m - q_i) * SCALE / b) * SCALE / S     (fixed point)
+ *   subsidy = ceil(costFp(0) / SCALE) = ceil(b ln n)
  *
  * Integer division truncates toward zero (Rust i128 `/` and JS bigint `/` agree).
- * Because buy cost and sell proceeds come from the same Cfp difference with opposite
- * rounding, buying then selling the same shares can never return more than it cost.
+ * Buy cost and sell proceeds come from the same costFp difference with opposite rounding,
+ * so buying then selling the same shares never returns more than it cost.
  */
 
 export const SCALE = 1_000_000_000_000n;
-/** ln(2) * 1e12, rounded to nearest. */
-export const LN2 = 693_147_180_560n;
-/** exp(-30) * 1e12 is about 0.09, so anything below this underflows to 0. */
-export const EXP_CUTOFF = 30n * SCALE;
+export const HP = 1_000_000_000_000_000_000n;
+const HP_PER_SCALE = 1_000_000n;
+export const LN2_HP = 693_147_180_559_945_309n;
+export const EXP_MAX_HALVINGS = 40n;
 export const MICRO = 1_000_000n;
+export const MIN_OUTCOMES = 2;
+export const MAX_OUTCOMES = 8;
+const U64_MAX = 0xffff_ffff_ffff_ffffn;
+const I128_MAX = (1n << 127n) - 1n;
 
-function maxOf(values: readonly bigint[]): bigint {
-  let m = values[0];
-  for (const v of values) if (v > m) m = v;
-  return m;
+export class LmsrError extends Error {
+  constructor(
+    public readonly code: "ZeroAmount" | "InvalidOutcomeCount" | "InvalidOutcome" | "InsufficientShares" | "MathOverflow",
+  ) {
+    super(code);
+    this.name = "LmsrError";
+  }
 }
 
-function ceilDiv(a: bigint, b: bigint): bigint {
-  if (a <= 0n) return -((-a) / b);
-  return (a + b - 1n) / b;
-}
-
-function bitLength(n: bigint): number {
-  return n === 0n ? 0 : n.toString(2).length;
-}
-
-/** exp(x / SCALE) * SCALE for x <= 0. */
-export function expFp(x: bigint): bigint {
-  if (x > 0n) throw new RangeError("expFp expects a non-positive argument");
-  if (x < -EXP_CUTOFF) return 0n;
-  const k = -x / LN2; // floor, since -x >= 0
-  const r = x + k * LN2; // (-LN2, 0]
-  let term = SCALE;
-  let sum = SCALE;
-  for (let i = 1n; ; i++) {
-    term = (term * r) / (i * SCALE);
+/** exp(-x) in fixed point (SCALE) for x >= 0 (x in fixed point). */
+export function expNeg(x: bigint): bigint {
+  if (x <= 0n) return SCALE;
+  if (x >= 64n * SCALE) return 0n;
+  const xh = x * HP_PER_SCALE;
+  const k = xh / LN2_HP;
+  if (k > EXP_MAX_HALVINGS) return 0n;
+  const r = xh - k * LN2_HP;
+  let sum = HP;
+  let term = HP;
+  for (let n = 1n; ; n++) {
+    term = (term * r) / (n * HP);
     if (term === 0n) break;
-    sum += term;
+    if (n % 2n === 1n) sum -= term;
+    else sum += term;
   }
-  return sum >> k;
+  return (sum >> k) / HP_PER_SCALE;
 }
 
-/** ln(s / SCALE) * SCALE for s >= SCALE. */
-export function lnFp(s: bigint): bigint {
-  if (s < SCALE) throw new RangeError("lnFp expects an argument >= SCALE");
-  const k = BigInt(bitLength(s / SCALE) - 1);
-  const y = s >> k;
-  const z = ((y - SCALE) * SCALE) / (y + SCALE);
-  const z2 = (z * z) / SCALE;
-  let term = z;
-  let sum = 0n;
-  for (let n = 1n; term !== 0n; n += 2n) {
-    sum += term / n;
-    term = (term * z2) / SCALE;
+/** ln(y) in fixed point (SCALE) for y >= SCALE. */
+export function lnFp(y: bigint): bigint {
+  if (y < SCALE) throw new LmsrError("MathOverflow");
+  let k = 0n;
+  while (y >> (k + 1n) >= SCALE) k++;
+  const mh = (y * HP_PER_SCALE) >> k;
+  const z = ((mh - HP) * HP) / (mh + HP);
+  const z2 = (z * z) / HP;
+  let power = z;
+  let series = 0n;
+  for (let j = 0n; ; j++) {
+    const term = power / (2n * j + 1n);
+    if (term === 0n) break;
+    series += term;
+    power = (power * z2) / HP;
   }
-  return k * LN2 + 2n * sum;
+  return (k * LN2_HP + 2n * series) / HP_PER_SCALE;
 }
 
-function assertState(q: readonly bigint[], b: bigint) {
-  if (b <= 0n) throw new RangeError("liquidity b must be positive");
-  if (q.length < 2) throw new RangeError("a market needs at least 2 outcomes");
-  for (const v of q) if (v < 0n) throw new RangeError("q must be non-negative");
+function validate(b: bigint, q: readonly bigint[]) {
+  if (b <= 0n) throw new LmsrError("ZeroAmount");
+  if (q.length < MIN_OUTCOMES || q.length > MAX_OUTCOMES) throw new LmsrError("InvalidOutcomeCount");
 }
 
-function exponents(q: readonly bigint[], b: bigint) {
-  const x = q.map((qi) => (qi * SCALE) / b);
-  const m = maxOf(x);
-  const e = x.map((xi) => expFp(xi - m));
-  const sum = e.reduce((a, v) => a + v, 0n);
-  return { m, e, sum };
+function sumExp(b: bigint, q: readonly bigint[]): { m: bigint; s: bigint } {
+  let m = 0n;
+  for (const qi of q) if (qi > m) m = qi;
+  let s = 0n;
+  for (const qi of q) s += expNeg(((m - qi) * SCALE) / b);
+  return { m, s };
 }
 
-/** C(q) in micro-credits scaled by SCALE. */
-export function costFunctionFp(q: readonly bigint[], b: bigint): bigint {
-  assertState(q, b);
-  const { m, sum } = exponents(q, b);
-  return b * (m + lnFp(sum));
+function checkI128(x: bigint): bigint {
+  if (x > I128_MAX || x < -I128_MAX - 1n) throw new LmsrError("MathOverflow");
+  return x;
 }
 
-function withDelta(q: readonly bigint[], outcome: number, delta: bigint): bigint[] {
-  if (!Number.isInteger(outcome) || outcome < 0 || outcome >= q.length) {
-    throw new RangeError("invalid outcome");
-  }
-  const next = [...q];
-  next[outcome] += delta;
-  if (next[outcome] < 0n) throw new RangeError("insufficient shares in market");
-  return next;
+function toU64(x: bigint): bigint {
+  if (x < 0n || x > U64_MAX) throw new LmsrError("MathOverflow");
+  return x;
 }
 
-/** Micro-credits charged to buy `shares` micro-shares of `outcome` (rounded up). */
-export function quoteBuy(q: readonly bigint[], b: bigint, outcome: number, shares: bigint): bigint {
-  if (shares <= 0n) return 0n;
-  const before = costFunctionFp(q, b);
-  const after = costFunctionFp(withDelta(q, outcome, shares), b);
-  const cost = ceilDiv(after - before, SCALE);
-  return cost < 0n ? 0n : cost;
+function ceilDivScale(x: bigint): bigint {
+  return x <= 0n ? -(-x / SCALE) : (x + SCALE - 1n) / SCALE;
 }
 
-/** Micro-credits paid out for selling `shares` micro-shares of `outcome` (rounded down). */
-export function quoteSell(q: readonly bigint[], b: bigint, outcome: number, shares: bigint): bigint {
-  if (shares <= 0n) return 0n;
-  const before = costFunctionFp(q, b);
-  const after = costFunctionFp(withDelta(q, outcome, -shares), b);
-  const proceeds = (before - after) / SCALE;
-  return proceeds < 0n ? 0n : proceeds;
-}
-
-/** Prices as fixed-point values (SCALE = 1.0). */
-export function pricesFp(q: readonly bigint[], b: bigint): bigint[] {
-  assertState(q, b);
-  const { e, sum } = exponents(q, b);
-  return e.map((ei) => (ei * SCALE) / sum);
-}
-
-/** Prices as floats in [0, 1] for display. */
-export function prices(q: readonly bigint[], b: bigint): number[] {
-  return pricesFp(q, b).map((p) => Number(p) / Number(SCALE));
+/** C(q) in micro-credits * SCALE. */
+export function costFp(b: bigint, q: readonly bigint[]): bigint {
+  validate(b, q);
+  const { m, s } = sumExp(b, q);
+  const lnS = lnFp(s);
+  return checkI128(checkI128(m * SCALE) + checkI128(b * lnS));
 }
 
 /** House subsidy funded at market creation: ceil(b * ln n) micro-credits. */
-export function maxLoss(b: bigint, outcomeCount: number): bigint {
-  if (outcomeCount < 2) throw new RangeError("a market needs at least 2 outcomes");
-  return ceilDiv(b * lnFp(BigInt(outcomeCount) * SCALE), SCALE);
+export function subsidy(b: bigint, outcomes: number): bigint {
+  const c = ceilDivScale(costFp(b, Array.from({ length: outcomes }, () => 0n)));
+  return toU64(c > 0n ? c : 0n);
+}
+
+function checkOutcome(q: readonly bigint[], outcome: number) {
+  if (!Number.isInteger(outcome) || outcome < 0 || outcome >= q.length) throw new LmsrError("InvalidOutcome");
+}
+
+/** Micro-credits charged to buy `shares` micro-shares of `outcome` (rounded up, at least 1). */
+export function buyCost(b: bigint, q: readonly bigint[], outcome: number, shares: bigint): bigint {
+  validate(b, q);
+  checkOutcome(q, outcome);
+  if (shares <= 0n) throw new LmsrError("ZeroAmount");
+  const before = costFp(b, q);
+  const afterQ = [...q];
+  afterQ[outcome] = q[outcome] + shares;
+  if (afterQ[outcome] > U64_MAX) throw new LmsrError("MathOverflow");
+  const after = costFp(b, afterQ);
+  const c = ceilDivScale(after - before);
+  return toU64(c > 1n ? c : 1n);
+}
+
+/** Micro-credits paid for selling `shares` micro-shares of `outcome` (rounded down). */
+export function sellProceeds(b: bigint, q: readonly bigint[], outcome: number, shares: bigint): bigint {
+  validate(b, q);
+  checkOutcome(q, outcome);
+  if (shares <= 0n) throw new LmsrError("ZeroAmount");
+  if (q[outcome] < shares) throw new LmsrError("InsufficientShares");
+  const before = costFp(b, q);
+  const afterQ = [...q];
+  afterQ[outcome] -= shares;
+  const diff = before - costFp(b, afterQ);
+  return toU64(diff <= 0n ? 0n : diff / SCALE);
+}
+
+/** Price of `outcome` in fixed point (SCALE = 1.0), rounded down. */
+export function priceFp(b: bigint, q: readonly bigint[], outcome: number): bigint {
+  validate(b, q);
+  checkOutcome(q, outcome);
+  const { m, s } = sumExp(b, q);
+  return (expNeg(((m - q[outcome]) * SCALE) / b) * SCALE) / s;
+}
+
+/** All prices in micro (1_000_000 = 1.0), rounded down, exactly as the program computes them. */
+export function pricesMicro(b: bigint, q: readonly bigint[]): bigint[] {
+  return q.map((_, i) => toU64((priceFp(b, q, i) * MICRO) / SCALE));
+}
+
+/** Prices as floats in [0, 1] for display. */
+export function prices(b: bigint, q: readonly bigint[]): number[] {
+  return pricesMicro(b, q).map((p) => Number(p) / 1_000_000);
+}
+
+/** Like buyCost but returns 0 for zero shares instead of throwing (handy for live quotes). */
+export function quoteBuy(b: bigint, q: readonly bigint[], outcome: number, shares: bigint): bigint {
+  return shares <= 0n ? 0n : buyCost(b, q, outcome, shares);
+}
+
+/** Like sellProceeds but returns 0 for zero shares instead of throwing. */
+export function quoteSell(b: bigint, q: readonly bigint[], outcome: number, shares: bigint): bigint {
+  return shares <= 0n ? 0n : sellProceeds(b, q, outcome, shares);
 }
 
 /**
- * Largest number of micro-shares of `outcome` whose buy cost fits in `budget` micro-credits.
- * Useful for "spend X credits" inputs.
+ * Largest number of micro-shares of `outcome` whose buy cost fits in `budget`
+ * micro-credits (for "spend X credits" inputs).
  */
-export function sharesForBudget(q: readonly bigint[], b: bigint, outcome: number, budget: bigint): bigint {
+export function sharesForBudget(b: bigint, q: readonly bigint[], outcome: number, budget: bigint): bigint {
+  validate(b, q);
+  checkOutcome(q, outcome);
   if (budget <= 0n) return 0n;
   let lo = 0n;
-  // cost(d) >= d - b*ln(n) - 1, so d never exceeds budget + maxLoss + 1.
-  let hi = budget + maxLoss(b, q.length) + 1n;
+  // cost(d) >= d - b ln n, so d never exceeds budget + subsidy + 1.
+  let hi = budget + subsidy(b, q.length) + 1n;
+  if (hi > U64_MAX - q[outcome]) hi = U64_MAX - q[outcome];
   while (lo < hi) {
     const mid = (lo + hi + 1n) / 2n;
-    if (quoteBuy(q, b, outcome, mid) <= budget) lo = mid;
+    if (buyCost(b, q, outcome, mid) <= budget) lo = mid;
     else hi = mid - 1n;
   }
   return lo;
@@ -166,14 +200,16 @@ export function sharesForBudget(q: readonly bigint[], b: bigint, outcome: number
 /** Average price per share in [0, 1] for a quote, for display. */
 export function averagePrice(amount: bigint, shares: bigint): number {
   if (shares <= 0n) return 0;
-  return Number((amount * SCALE) / shares) / Number(SCALE);
+  return Number((amount * MICRO) / shares) / 1_000_000;
 }
 
+/** Credits (number) to micro-units. */
 export function toMicro(units: number): bigint {
   if (!Number.isFinite(units) || units < 0) throw new RangeError("amount must be a non-negative number");
   return BigInt(Math.round(units * 1_000_000));
 }
 
-export function fromMicro(micro: bigint): number {
-  return Number(micro) / 1_000_000;
+/** Micro-units to credits (number) for display. */
+export function fromMicro(micro: bigint | string | number): number {
+  return Number(BigInt(micro)) / 1_000_000;
 }

@@ -1,18 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
-  LN2,
+  LmsrError,
   SCALE,
-  expFp,
+  buyCost,
+  expNeg,
   lnFp,
-  maxLoss,
   prices,
-  pricesFp,
+  pricesMicro,
   quoteBuy,
   quoteSell,
+  sellProceeds,
   sharesForBudget,
+  subsidy,
 } from "../lmsr";
 
 const CREDIT = 1_000_000n;
+const U64_MAX = 0xffff_ffff_ffff_ffffn;
 
 // Small deterministic PRNG so property tests are reproducible.
 function rng(seed: number) {
@@ -23,38 +26,49 @@ function rng(seed: number) {
   };
 }
 
-function near(actual: bigint, expected: number, tolerance: number) {
-  expect(Math.abs(Number(actual) / Number(SCALE) - expected)).toBeLessThan(tolerance);
-}
+const f = (x: bigint) => Number(x) / Number(SCALE);
 
-describe("fixed-point helpers", () => {
-  it("expFp matches Math.exp", () => {
-    for (const x of [0, -0.1, -0.5, -1, -2.5, -7, -15, -25]) {
-      near(expFp(BigInt(Math.round(x * 1e12))), Math.exp(x), 1e-9);
+describe("fixed-point helpers (mirrors lmsr.rs tests)", () => {
+  it("expNeg matches Math.exp and is monotone", () => {
+    expect(expNeg(0n)).toBe(SCALE);
+    let prev = SCALE;
+    for (let i = 0; i < 4000; i++) {
+      const x = BigInt(i) * 7_919_000_000n;
+      const got = expNeg(x);
+      expect(Math.abs(f(got) - Math.exp(-f(x)))).toBeLessThan(1.5e-12);
+      expect(got <= prev).toBe(true);
+      prev = got;
     }
-    expect(expFp(0n)).toBe(SCALE);
-    expect(expFp(-100n * SCALE)).toBe(0n);
+    expect(expNeg(100n * SCALE)).toBe(0n);
   });
 
-  it("lnFp matches Math.log", () => {
-    for (const s of [1, 1.0001, 1.5, 2, 3, 7.25, 8, 100, 12345.678]) {
-      near(lnFp(BigInt(Math.round(s * 1e12))), Math.log(s), 1e-9);
-    }
+  it("lnFp matches Math.log and is non-negative", () => {
     expect(lnFp(SCALE)).toBe(0n);
-    expect(lnFp(2n * SCALE)).toBe(LN2);
-  });
-
-  it("rejects out-of-domain inputs", () => {
-    expect(() => expFp(1n)).toThrow();
-    expect(() => lnFp(SCALE - 1n)).toThrow();
+    for (let i = 0; i < 5000; i++) {
+      const y = SCALE + BigInt(i) * 1_399_000_001n;
+      const got = lnFp(y);
+      expect(got >= 0n).toBe(true);
+      expect(Math.abs(f(got) - Math.log(f(y)))).toBeLessThan(2e-12);
+    }
+    expect(() => lnFp(SCALE - 1n)).toThrow(LmsrError);
   });
 });
 
 describe("prices", () => {
   it("start uniform", () => {
-    expect(prices([0n, 0n], 100n * CREDIT)).toEqual([0.5, 0.5]);
-    const p = prices([0n, 0n, 0n, 0n], 100n * CREDIT);
-    for (const v of p) expect(v).toBeCloseTo(0.25, 9);
+    expect(pricesMicro(100n * CREDIT, [5n, 5n])).toEqual([500_000n, 500_000n]);
+    for (const p of prices(100n * CREDIT, [0n, 0n, 0n, 0n])) expect(p).toBeCloseTo(0.25, 5);
+  });
+
+  it("sum to ~1 and follow softmax", () => {
+    const b = 100_000_000n;
+    const q = [250_000_000n, 40_000_000n, 0n];
+    const p = pricesMicro(b, q);
+    const total = p.reduce((a, v) => a + v, 0n);
+    expect(total >= 999_997n && total <= 1_000_000n).toBe(true);
+    const zs = q.map((x) => Math.exp(Number(x) / Number(b)));
+    const z = zs.reduce((a, v) => a + v, 0);
+    p.forEach((pi, i) => expect(Math.abs(Number(pi) - (zs[i] / z) * 1e6)).toBeLessThanOrEqual(1));
   });
 
   it("sum to ~1 for random states", () => {
@@ -63,44 +77,35 @@ describe("prices", () => {
       const n = 2 + Math.floor(r() * 7);
       const b = BigInt(1 + Math.floor(r() * 5000)) * CREDIT;
       const q = Array.from({ length: n }, () => BigInt(Math.floor(r() * 20000)) * CREDIT);
-      const total = pricesFp(q, b).reduce((a, v) => a + v, 0n);
-      // each price truncates by < 1 ulp, plus exp error
-      expect(Number(SCALE - total)).toBeGreaterThanOrEqual(-n);
-      expect(Number(SCALE - total)).toBeLessThan(1e4);
+      const total = pricesMicro(b, q).reduce((a, v) => a + v, 0n);
+      expect(total <= 1_000_000n && total >= 1_000_000n - BigInt(n)).toBe(true);
     }
-  });
-
-  it("move toward the bought outcome", () => {
-    const b = 100n * CREDIT;
-    const [p0] = prices([50n * CREDIT, 0n], b);
-    expect(p0).toBeGreaterThan(0.5);
-    expect(p0).toBeCloseTo(Math.exp(0.5) / (Math.exp(0.5) + 1), 9);
   });
 });
 
 describe("quotes", () => {
   it("match the closed form", () => {
-    const b = 100n * CREDIT;
-    const cost = quoteBuy([0n, 0n], b, 0, 10n * CREDIT);
-    const expected = 100 * Math.log((Math.exp(0.1) + 1) / 2);
-    expect(Math.abs(Number(cost) / 1e6 - expected)).toBeLessThan(1e-6);
+    const b = 100_000_000n;
+    const d = 50_000_000n;
+    const cost = buyCost(b, [0n, 0n], 0, d);
+    const want = Number(b) * Math.log((Math.exp(Number(d) / Number(b)) + 1) / 2);
+    expect(Math.abs(Number(cost) - want)).toBeLessThanOrEqual(2);
   });
 
-  it("cost is never below shares * starting price and never above shares", () => {
-    const b = 50n * CREDIT;
-    const cost = quoteBuy([0n, 0n, 0n], b, 1, 30n * CREDIT);
-    expect(cost).toBeGreaterThan(10n * CREDIT);
-    expect(cost).toBeLessThan(30n * CREDIT);
+  it("cost is at least 1 and errors match the program", () => {
+    expect(buyCost(100n * CREDIT, [0n, 0n], 0, 1n)).toBe(1n);
+    expect(() => buyCost(0n, [0n, 0n], 0, 1n)).toThrow("ZeroAmount");
+    expect(() => buyCost(1n, [0n], 0, 1n)).toThrow("InvalidOutcomeCount");
+    expect(() => buyCost(1n, Array(9).fill(0n), 0, 1n)).toThrow("InvalidOutcomeCount");
+    expect(() => buyCost(1n, [0n, 0n], 2, 1n)).toThrow("InvalidOutcome");
+    expect(() => buyCost(1n, [0n, 0n], 0, 0n)).toThrow("ZeroAmount");
+    expect(() => buyCost(1n, [U64_MAX, 0n], 0, 1n)).toThrow("MathOverflow");
+    expect(() => sellProceeds(1n, [5n, 0n], 0, 6n)).toThrow("InsufficientShares");
   });
 
-  it("zero shares cost nothing", () => {
-    expect(quoteBuy([0n, 0n], CREDIT, 0, 0n)).toBe(0n);
-    expect(quoteSell([5n, 0n], CREDIT, 0, 0n)).toBe(0n);
-  });
-
-  it("selling more than the market holds throws", () => {
-    expect(() => quoteSell([5n, 0n], CREDIT, 0, 6n)).toThrow();
-    expect(() => quoteBuy([0n, 0n], CREDIT, 2, 1n)).toThrow();
+  it("zero-share quotes are 0", () => {
+    expect(quoteBuy(CREDIT, [0n, 0n], 0, 0n)).toBe(0n);
+    expect(quoteSell(CREDIT, [5n, 0n], 0, 0n)).toBe(0n);
   });
 
   it("round-trip buy then sell never profits", () => {
@@ -111,11 +116,10 @@ describe("quotes", () => {
       const q = Array.from({ length: n }, () => BigInt(Math.floor(r() * 2_000_000_000)));
       const i = Math.floor(r() * n);
       const d = BigInt(1 + Math.floor(r() * 500_000_000));
-      const cost = quoteBuy(q, b, i, d);
+      const cost = buyCost(b, q, i, d);
       const after = [...q];
       after[i] += d;
-      const proceeds = quoteSell(after, b, i, d);
-      expect(proceeds).toBeLessThanOrEqual(cost);
+      expect(sellProceeds(b, after, i, d) <= cost).toBe(true);
     }
   });
 
@@ -126,26 +130,34 @@ describe("quotes", () => {
       const q = [BigInt(Math.floor(r() * 1e9)), BigInt(Math.floor(r() * 1e9))];
       const d1 = BigInt(1 + Math.floor(r() * 1e8));
       const d2 = BigInt(1 + Math.floor(r() * 1e8));
-      const whole = quoteBuy(q, b, 0, d1 + d2);
-      const first = quoteBuy(q, b, 0, d1);
-      const second = quoteBuy([q[0] + d1, q[1]], b, 0, d2);
-      expect(first + second).toBeGreaterThanOrEqual(whole);
+      const whole = buyCost(b, q, 0, d1 + d2);
+      const split = buyCost(b, q, 0, d1) + buyCost(b, [q[0] + d1, q[1]], 0, d2);
+      expect(split >= whole).toBe(true);
     }
+  });
+
+  it("extreme values do not overflow", () => {
+    expect(() => buyCost(U64_MAX, [U64_MAX - 1n, 0n], 1, U64_MAX / 2n)).not.toThrow();
   });
 });
 
-describe("maxLoss and budget", () => {
-  it("maxLoss is ceil(b ln n)", () => {
-    expect(Number(maxLoss(100n * CREDIT, 2)) / 1e6).toBeCloseTo(100 * Math.log(2), 5);
-    expect(Number(maxLoss(10n * CREDIT, 5)) / 1e6).toBeCloseTo(10 * Math.log(5), 5);
+describe("subsidy and budget", () => {
+  it("subsidy is ceil(b ln n)", () => {
+    for (let n = 2; n <= 8; n++) {
+      for (const b of [1n, 7n, 1_000_000n, 50_000_000n, 123_456_789n, 1_000_000_000_000n]) {
+        const s = Number(subsidy(b, n));
+        const want = Number(b) * Math.log(n);
+        expect(Math.abs(s - want)).toBeLessThanOrEqual(1 + want * 1e-10);
+      }
+    }
   });
 
   it("sharesForBudget returns the largest affordable amount", () => {
     const q = [3n * CREDIT, 1n * CREDIT, 0n];
     const b = 20n * CREDIT;
     const budget = 7n * CREDIT;
-    const d = sharesForBudget(q, b, 2, budget);
-    expect(quoteBuy(q, b, 2, d)).toBeLessThanOrEqual(budget);
-    expect(quoteBuy(q, b, 2, d + 1n)).toBeGreaterThan(budget);
+    const d = sharesForBudget(b, q, 2, budget);
+    expect(buyCost(b, q, 2, d) <= budget).toBe(true);
+    expect(buyCost(b, q, 2, d + 1n) > budget).toBe(true);
   });
 });

@@ -3,12 +3,12 @@ import { BorshReader } from "./borsh";
 import { EVENT_DISCRIMINATOR, bytesEqual } from "./discriminators";
 
 /**
- * Anchor `emit!` writes "Program data: <base64>" log lines. Only `Traded` has a layout
- * fixed by the spec, so it is the only event decoded here; everything else the cache
- * needs is read from accounts.
+ * Anchor `emit!` writes "Program data: <base64>" log lines. The cache needs trade and
+ * claim history from events; everything else is read from accounts.
  *
- * Traded { market: Pubkey, user: Pubkey, outcome: u8, side: Side (u8: 0 Buy, 1 Sell),
- *          shares: u64, amount: u64, q_after: Vec<u64>, pool_after: u64 }
+ * Traded  { market, user, outcome: u8, side: TradeSide (u8: 0 Buy, 1 Sell),
+ *           shares: u64, amount: u64, q_after: Vec<u64>, pool_after: u64 }
+ * Claimed { market, user, outcome: u8, payout: u64 }
  */
 export interface TradedEvent {
   market: PublicKey;
@@ -60,6 +60,42 @@ export function tradedEventsFromLogs(logs: readonly string[] | null | undefined)
     }
     const event = decodeTraded(bytes);
     if (event) out.push(event);
+  }
+  return out;
+}
+
+export interface ClaimedEvent {
+  market: PublicKey;
+  user: PublicKey;
+  outcome: number;
+  payout: bigint;
+}
+
+export function decodeClaimed(data: Uint8Array): ClaimedEvent | null {
+  if (!bytesEqual(data, EVENT_DISCRIMINATOR.Claimed)) return null;
+  try {
+    const r = new BorshReader(data, 8);
+    return { market: r.pubkey(), user: r.pubkey(), outcome: r.u8(), payout: r.u64() };
+  } catch {
+    return null;
+  }
+}
+
+export type ProgramEvent = ({ kind: "traded" } & TradedEvent) | ({ kind: "claimed" } & ClaimedEvent);
+
+/** Decodes Traded and Claimed events from a transaction's log messages, in log order. */
+export function eventsFromLogs(logs: readonly string[] | null | undefined): ProgramEvent[] {
+  const out: ProgramEvent[] = [];
+  for (const line of logs ?? []) {
+    if (!line.startsWith(PREFIX)) continue;
+    const bytes = new Uint8Array(Buffer.from(line.slice(PREFIX.length), "base64"));
+    const traded = decodeTraded(bytes);
+    if (traded) {
+      out.push({ kind: "traded", ...traded });
+      continue;
+    }
+    const claimed = decodeClaimed(bytes);
+    if (claimed) out.push({ kind: "claimed", ...claimed });
   }
   return out;
 }

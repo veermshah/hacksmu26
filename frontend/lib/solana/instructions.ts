@@ -17,10 +17,9 @@ import { getHackOddsProgramId } from "./program-id";
  * `payer` signer that pays rent (and, as the transaction fee payer, fees), so the
  * server can sponsor it through /api/tx/sponsor.
  *
- * Account order: when the bundled IDL describes the prod-v2 program, accounts are
- * ordered by the IDL (matched by name, so the program can reorder freely). Until then
- * the DEFAULT_ACCOUNTS order below is used; lib/solana/__tests__/idl-conformance.test.ts
- * fails if the two disagree on names once the IDL lands.
+ * Account order: taken from the bundled prod-v2 IDL (matched by name, so the program can
+ * reorder freely); DEFAULT_ACCOUNTS mirrors it as a fallback and
+ * lib/solana/__tests__/idl-conformance.test.ts keeps the two identical.
  */
 
 interface AccountSpec {
@@ -32,74 +31,74 @@ interface AccountSpec {
 
 export const DEFAULT_ACCOUNTS: Record<Exclude<InstructionName, "initialize_config">, AccountSpec[]> = {
   set_organizer: [
-    { name: "config" },
-    { name: "organizer", writable: true },
-    { name: "organizer_authority" },
-    { name: "admin", signer: true },
     { name: "payer", writable: true, signer: true },
+    { name: "admin", signer: true },
+    { name: "config" },
+    { name: "organizer_authority" },
+    { name: "organizer", writable: true },
     { name: "system_program" },
   ],
   register_user: [
+    { name: "payer", writable: true, signer: true },
+    { name: "user", signer: true },
     { name: "config", writable: true },
     { name: "user_account", writable: true },
-    { name: "authority", signer: true },
-    { name: "payer", writable: true, signer: true },
     { name: "system_program" },
   ],
   create_market: [
+    { name: "payer", writable: true, signer: true },
+    { name: "creator", signer: true },
     { name: "config", writable: true },
     { name: "organizer", optional: true },
     { name: "market", writable: true },
-    { name: "creator", signer: true },
-    { name: "payer", writable: true, signer: true },
     { name: "system_program" },
   ],
   buy: [
+    { name: "payer", writable: true, signer: true },
+    { name: "user", signer: true },
+    { name: "user_account", writable: true },
     { name: "market", writable: true },
     { name: "position", writable: true },
-    { name: "user_account", writable: true },
-    { name: "authority", signer: true },
-    { name: "payer", writable: true, signer: true },
     { name: "system_program" },
   ],
   sell: [
+    { name: "payer", signer: true },
+    { name: "user", signer: true },
+    { name: "user_account", writable: true },
     { name: "market", writable: true },
     { name: "position", writable: true },
-    { name: "user_account", writable: true },
-    { name: "authority", signer: true },
-    { name: "payer", writable: true, signer: true },
   ],
   close_market: [
+    { name: "payer", signer: true },
+    { name: "authority", signer: true },
     { name: "config" },
     { name: "market", writable: true },
-    { name: "authority", signer: true },
-    { name: "payer", writable: true, signer: true },
   ],
   resolve_market: [
+    { name: "payer", signer: true },
+    { name: "authority", signer: true },
     { name: "config" },
     { name: "market", writable: true },
-    { name: "authority", signer: true },
-    { name: "payer", writable: true, signer: true },
   ],
   claim: [
+    { name: "payer", signer: true },
+    { name: "user", signer: true },
+    { name: "user_account", writable: true },
     { name: "market", writable: true },
     { name: "position", writable: true },
-    { name: "user_account", writable: true },
-    { name: "authority", signer: true },
-    { name: "payer", writable: true, signer: true },
   ],
 };
 
 /** Names of the account that authorizes the action (the user or organizer). */
 export const AUTHORITY_ACCOUNT: Record<Exclude<InstructionName, "initialize_config">, string> = {
   set_organizer: "admin",
-  register_user: "authority",
+  register_user: "user",
   create_market: "creator",
-  buy: "authority",
-  sell: "authority",
+  buy: "user",
+  sell: "user",
   close_market: "authority",
   resolve_market: "authority",
-  claim: "authority",
+  claim: "user",
 };
 
 export type BuildableInstruction = keyof typeof DEFAULT_ACCOUNTS;
@@ -158,7 +157,7 @@ export function registerUserIx(input: PayerArgs & { authority: PublicKey }) {
     {
       config: deriveConfigPda(programId),
       user_account: deriveUserAccountPda(input.authority, programId),
-      authority: input.authority,
+      user: input.authority,
       payer: input.payer,
     },
     new Uint8Array(),
@@ -214,7 +213,7 @@ function tradeAccounts(input: PayerArgs & { authority: PublicKey; market: Public
     market: input.market,
     position: derivePositionPda(input.market, input.authority, programId),
     user_account: deriveUserAccountPda(input.authority, programId),
-    authority: input.authority,
+    user: input.authority,
     payer: input.payer,
   };
 }

@@ -34,7 +34,9 @@ describe.skipIf(!idl)("prod-v2 IDL conformance", () => {
       const ix = idl!.instructions.find((i) => i.name === name);
       expect(ix, `IDL has ${name}`).toBeTruthy();
       if (ix!.discriminator) expect(ix!.discriminator).toEqual([...IX_DISCRIMINATOR[name as keyof typeof IX_DISCRIMINATOR]]);
-      expect(ix!.accounts.map((a) => a.name).sort()).toEqual(accounts.map((a) => a.name).sort());
+      expect(ix!.accounts.map((a) => ({ name: a.name, writable: Boolean(a.writable), signer: Boolean(a.signer), optional: Boolean(a.optional) }))).toEqual(
+        accounts.map((a) => ({ name: a.name, writable: Boolean(a.writable), signer: Boolean(a.signer), optional: Boolean(a.optional) })),
+      );
       expect(ix!.args.map((a) => [a.name, a.type])).toEqual(EXPECTED_ARGS[name]);
     });
   }

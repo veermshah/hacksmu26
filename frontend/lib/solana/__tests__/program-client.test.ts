@@ -145,3 +145,36 @@ describe("instruction builders", () => {
     expect(a.equals(b)).toBe(false);
   });
 });
+
+describe("events and transactions", () => {
+  it("decodes Traded and Claimed from logs", async () => {
+    const { EVENT_DISCRIMINATOR } = await import("../discriminators");
+    const { eventsFromLogs } = await import("../events");
+    const m = Keypair.generate().publicKey;
+    const traded = new BorshWriter()
+      .bytes(EVENT_DISCRIMINATOR.Traded).bytes(m.toBytes()).bytes(user.toBytes())
+      .u8(1).u8(1).u64(5n).u64(3n).vec([1n, 2n], (w, v) => w.u64(v)).u64(9n).toBytes();
+    const claimed = new BorshWriter()
+      .bytes(EVENT_DISCRIMINATOR.Claimed).bytes(m.toBytes()).bytes(user.toBytes()).u8(0).u64(7n).toBytes();
+    const logs = [
+      "Program log: Instruction: Sell",
+      `Program data: ${Buffer.from(traded).toString("base64")}`,
+      `Program data: ${Buffer.from(claimed).toString("base64")}`,
+      "Program data: AAAA",
+    ];
+    const events = eventsFromLogs(logs);
+    expect(events.map((e) => e.kind)).toEqual(["traded", "claimed"]);
+    expect(events[0]).toMatchObject({ side: "sell", shares: 5n, amount: 3n, qAfter: [1n, 2n], poolAfter: 9n });
+    expect(events[1]).toMatchObject({ outcome: 0, payout: 7n });
+  });
+
+  it("prepends a 400k compute unit limit", async () => {
+    const { assembleTransaction } = await import("../transactions");
+    const market = Keypair.generate().publicKey;
+    const ix = buyIx({ programId, payer: sponsor, authority: user, market, outcome: 0, shares: 1n, maxCost: 1n });
+    const tx = assembleTransaction([ix], sponsor, "11111111111111111111111111111111", 1);
+    expect(tx.instructions).toHaveLength(2);
+    expect(tx.instructions[0].programId.toBase58()).toBe("ComputeBudget111111111111111111111111111111");
+    expect(tx.instructions[0].data.readUInt32LE(1)).toBe(400_000);
+  });
+});

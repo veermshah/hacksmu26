@@ -1,0 +1,109 @@
+# Builds and tests the hack_odds program, then deploys a devnet STAGING copy
+# under its own program id (not the production id). Runs on pushes to the
+# staging-devnet branch. Results (no secrets) are published to the
+# staging-info branch; the staging keys stay in this repo's Actions cache and
+# a copy encrypted to ci/staging-keys.pub is published for the maintainer.
+name: staging-devnet
+
+on:
+  push:
+    branches: [staging-devnet]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: staging-devnet
+  cancel-in-progress: false
+
+jobs:
+  staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      SOLANA_VERSION: v2.3.0
+      ANCHOR_VERSION: 0.32.1
+      SOLANA_RPC_URL: https://api.devnet.solana.com
+      STAGING_ORGANIZER: 9ghW31ZWiXK4DoYKXTm4RQZMrX4jZx547rK1wX2LeS6b
+      STAGING_FEE_PAYER: 79St8EMfFnPGZWTtzP81yCexqW9eXBnatAWw7N8aG6ef
+      FEE_PAYER_SOL: "1"
+      ORGANIZER_SOL: "0.05"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Cache toolchains
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/share/solana
+            ~/.cargo/bin
+            ~/.cache/solana
+          key: toolchain-${{ env.SOLANA_VERSION }}-anchor-${{ env.ANCHOR_VERSION }}-v1
+
+      - name: Install Solana and Anchor
+        run: |
+          set -eux
+          sudo apt-get update -qq && sudo apt-get install -y -qq libudev-dev pkg-config
+          if [ ! -x "$HOME/.local/share/solana/install/active_release/bin/solana" ]; then
+            sh -c "$(curl -sSfL https://release.anza.xyz/${SOLANA_VERSION}/install)"
+          fi
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+          if ! command -v anchor >/dev/null || ! anchor --version | grep -q "$ANCHOR_VERSION"; then
+            cargo install --git https://github.com/solana-foundation/anchor --tag "v${ANCHOR_VERSION}" anchor-cli --locked --force
+          fi
+
+      - name: Restore staging keys
+        id: keys
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/staging-keys
+          key: hackodds-staging-keys-v1
+
+      - name: Create staging keys
+        if: steps.keys.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/staging-keys
+          solana-keygen new --no-bip39-passphrase --silent -o ~/staging-keys/deployer.json
+          solana-keygen new --no-bip39-passphrase --silent -o ~/staging-keys/program.json
+
+      - name: Save staging keys
+        if: steps.keys.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/staging-keys
+          key: hackodds-staging-keys-v1
+
+      - name: Build, test and deploy
+        id: run
+        run: ci/staging-devnet.sh
+        env:
+          OUT: ${{ github.workspace }}/out
+          KEYS: /home/runner/staging-keys
+
+      - name: Publish results to staging-info
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir -p out && cd out
+          echo "commit=${GITHUB_SHA}" >> run.txt
+          echo "run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >> run.txt
+          echo "outcome=${{ steps.run.outcome }}" >> run.txt
+          # Encrypt the staging keys for the maintainer (devnet only).
+          if [ -d ~/staging-keys ]; then
+            tar -C ~ -czf keys.tgz staging-keys
+            openssl rand -out k.bin 32
+            openssl enc -aes-256-cbc -pbkdf2 -salt -in keys.tgz -out staging-keys.tgz.enc -pass file:k.bin
+            openssl pkeyutl -encrypt -pubin -inkey ../ci/staging-keys.pub -pkeyopt rsa_padding_mode:oaep -in k.bin -out staging-keys.key.enc
+            rm -f keys.tgz k.bin
+          fi
+          git init -q && git checkout -q -b staging-info
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -qm "staging run ${GITHUB_RUN_ID} (${{ steps.run.outcome }})"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" staging-info

@@ -105,6 +105,8 @@ export const LIMITS = {
   sponsorSession: { capacity: 30, refillPerSecond: 30 / 60 },
   /** Sponsored transactions per IP (covers many wallets behind one IP, e.g. venue wifi). */
   sponsorIp: { capacity: 120, refillPerSecond: 120 / 60 },
+  /** Browser JSON-RPC calls through /api/rpc per IP (each call in a batch costs one). */
+  rpcIp: { capacity: 300, refillPerSecond: 300 / 60 },
   /** Gemini drafts per organizer. */
   geminiWallet: { capacity: 10, refillPerSecond: 10 / 3600 },
 } satisfies Record<string, BucketConfig>;

@@ -1,66 +1,39 @@
--- Demo users
-insert into users (id, wallet_address, username, role)
-values
-  ('00000000-0000-0000-0000-000000000001', 'DEV_ADMIN_WALLET', 'Admin', 'admin'),
-  ('00000000-0000-0000-0000-000000000002', 'DEV_USER_WALLET_1', 'BuilderOne', 'user'),
-  ('00000000-0000-0000-0000-000000000003', 'DEV_USER_WALLET_2', 'PredictorX', 'user')
-on conflict do nothing;
+-- Development seed for prod-v2. Only off-chain metadata: balances, prices and trades
+-- come from the chain through the indexer, so nothing here pretends to be on-chain state.
+-- The markets stay 'pending' (hidden) until an organizer creates them on devnet with the
+-- same slug; the indexer then links them by slug_hash. Replace the organizer wallet.
 
-insert into user_balances (user_id, balance)
-values
-  ('00000000-0000-0000-0000-000000000001', 10000),
-  ('00000000-0000-0000-0000-000000000002', 5000),
-  ('00000000-0000-0000-0000-000000000003', 5000)
-on conflict (user_id) do nothing;
-
-insert into markets (
-  id,
-  title,
-  slug,
-  description,
-  market_type,
-  resolution_source,
-  resolution_rules,
-  status,
-  close_time,
-  created_by,
-  dispute_window_minutes
+insert into events (slug, name, description, organizer_wallet, starts_at, ends_at, invite_code)
+values (
+  'demo-hackathon',
+  'Demo Hackathon',
+  'Sample event for local development.',
+  'REPLACE_WITH_ORGANIZER_WALLET',
+  now(),
+  now() + interval '36 hours',
+  'demo-' || encode(gen_random_bytes(6), 'hex')
 )
-values
-  (
-    '10000000-0000-0000-0000-000000000001',
-    'Will total submissions exceed 120?',
-    'submissions-exceed-120',
-    'Predict if total hackathon submissions cross 120 by demo deadline.',
-    'binary',
-    'Official event dashboard',
-    'Resolved from final submission count posted by organizers.',
-    'active',
-    now() + interval '6 hour',
-    '00000000-0000-0000-0000-000000000001',
-    60
-  ),
-  (
-    '10000000-0000-0000-0000-000000000002',
-    'Which track will have the most submissions?',
-    'top-track-submissions',
-    'Pick the single track with the highest final submission count.',
-    'multi',
-    'Public track leaderboard',
-    'Only one winning outcome based on highest count.',
-    'active',
-    now() + interval '8 hour',
-    '00000000-0000-0000-0000-000000000001',
-    60
-  )
-on conflict do nothing;
+on conflict (slug) do nothing;
 
-insert into market_outcomes (market_id, label, symbol, current_price, volume)
-values
-  ('10000000-0000-0000-0000-000000000001', 'Yes', 'YES', 0.62, 1800),
-  ('10000000-0000-0000-0000-000000000001', 'No', 'NO', 0.38, 1100),
-  ('10000000-0000-0000-0000-000000000002', 'AI/ML', 'AI', 0.35, 900),
-  ('10000000-0000-0000-0000-000000000002', 'Fintech', 'FIN', 0.20, 700),
-  ('10000000-0000-0000-0000-000000000002', 'Health', 'HEALTH', 0.15, 430),
-  ('10000000-0000-0000-0000-000000000002', 'Social Impact', 'SOCIAL', 0.30, 810)
-on conflict do nothing;
+insert into markets (slug, slug_hash, event_id, question, description, rules, resolution_source, outcome_labels, status)
+select
+  m.slug,
+  encode(digest(m.slug, 'sha256'), 'hex'),
+  e.id,
+  m.question,
+  m.description,
+  m.rules,
+  m.source,
+  m.labels,
+  'pending'
+from events e
+cross join (values
+  ('demo-submissions-300', 'Will submissions pass 300?', 'Total project submissions at the deadline.',
+   'Resolves Yes if the official submission count at the deadline is above 300, otherwise No.',
+   'Submission count announced by the organizers at closing', array['Yes', 'No']),
+  ('demo-top-track', 'Which track gets the most submissions?', 'Track with the highest final submission count.',
+   'Resolves to the track with the most submissions at the deadline. Ties resolve to the track listed first.',
+   'Organizer track tally announced at closing', array['AI', 'Fintech', 'Health', 'Social Impact'])
+) as m(slug, question, description, rules, source, labels)
+where e.slug = 'demo-hackathon'
+on conflict (slug) do nothing;

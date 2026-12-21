@@ -3,6 +3,7 @@ name = "hack_odds"
 version = "0.2.0"
 description = "HackOdds: free-to-play LMSR prediction markets with in-program play credits"
 edition = "2021"
+rust-version = "1.84"
 
 [lib]
 crate-type = ["cdylib", "lib"]

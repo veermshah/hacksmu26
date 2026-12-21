@@ -1,43 +1,43 @@
-import { cookies } from "next/headers";
-import { createServerClient } from "@supabase/ssr";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
-export async function createServerSupabaseClient() {
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+/**
+ * Supabase is a read cache in prod-v2 (the chain is the ledger). Two clients:
+ * - read client (anon key): subject to RLS, public select on cache tables only.
+ * - admin client (service role): used by the indexer, nonce store, rate limiter and
+ *   organizer metadata writes. Never import this into client components.
+ */
 
-    if (!url || !anon) {
-        return null;
-    }
+let readClient: SupabaseClient | null | undefined;
+let adminClient: SupabaseClient | null | undefined;
 
-    const store = await cookies();
-
-    return createServerClient(url, anon, {
-        cookies: {
-            getAll() {
-                return store.getAll();
-            },
-            setAll(cookiesToSet) {
-                cookiesToSet.forEach(({ name, value, options }) => {
-                    store.set(name, value, options);
-                });
-            },
-        },
-    });
+function supabaseUrl(): string | undefined {
+  return process.env.NEXT_PUBLIC_SUPABASE_URL || undefined;
 }
 
-export function createAdminSupabaseClient() {
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const serviceRole = process.env.SUPABASE_SERVICE_ROLE_KEY;
+export function isSupabaseConfigured(): boolean {
+  return Boolean(supabaseUrl() && (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY));
+}
 
-    if (!url || !serviceRole) {
-        return null;
-    }
+export function createReadSupabaseClient(): SupabaseClient | null {
+  if (readClient !== undefined) return readClient;
+  const url = supabaseUrl();
+  const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  readClient = url && anon ? createClient(url, anon, { auth: { persistSession: false, autoRefreshToken: false } }) : null;
+  return readClient;
+}
 
-    return createClient(url, serviceRole, {
-        auth: {
-            persistSession: false,
-            autoRefreshToken: false,
-        },
-    });
+export function createAdminSupabaseClient(): SupabaseClient | null {
+  if (adminClient !== undefined) return adminClient;
+  const url = supabaseUrl();
+  const serviceRole = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  adminClient = url && serviceRole
+    ? createClient(url, serviceRole, { auth: { persistSession: false, autoRefreshToken: false } })
+    : null;
+  return adminClient;
+}
+
+/** Test hook. */
+export function resetSupabaseClientsForTests() {
+  readClient = undefined;
+  adminClient = undefined;
 }

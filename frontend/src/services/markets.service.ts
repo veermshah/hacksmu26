@@ -27,6 +27,8 @@ import { createSolanaConnection } from "../../lib/solana/connection";
 type DashboardData = {
     markets: Market[];
     outcomes: MarketOutcome[];
+    /** True when these are the built-in sample markets, not database rows. */
+    isSample?: boolean;
 };
 
 export type ProgramTransaction = {
@@ -83,14 +85,33 @@ export async function getUsers(): Promise<AppUser[]> {
     return (data as AppUser[]) ?? mockUsers;
 }
 
+function sampleDashboard(): DashboardData {
+    return {
+        markets: mockMarkets.map((market) => withDerivedMarketStatus(market)),
+        outcomes: mockOutcomes,
+        isSample: true,
+    };
+}
+
+function sampleMarketBySlug(slug: string) {
+    const market = mockMarkets.find((m) => m.slug === slug) ?? null;
+    return {
+        market: market ? withDerivedMarketStatus(market) : null,
+        outcomes: market
+            ? mockOutcomes.filter((o) => o.market_id === market.id)
+            : [],
+        trades: market
+            ? mockTrades.filter((t) => t.market_id === market.id)
+            : [],
+    };
+}
+
+/** PostgREST's code for "no row matched"; any other error means the database could not answer. */
+const NO_ROWS = "PGRST116";
+
 export async function getDashboardData(): Promise<DashboardData> {
     const supabase = await createServerSupabaseClient();
-    if (!supabase) {
-        return {
-            markets: mockMarkets.map((market) => withDerivedMarketStatus(market)),
-            outcomes: mockOutcomes,
-        };
-    }
+    if (!supabase) return sampleDashboard();
 
     const [{ data: markets }, { data: outcomes }] = await Promise.all([
         supabase
@@ -103,11 +124,13 @@ export async function getDashboardData(): Promise<DashboardData> {
             .order("created_at", { ascending: true }),
     ]);
 
+    if (!markets) return sampleDashboard();
+
     return {
-        markets: ((markets as Market[]) ?? mockMarkets).map((market) =>
+        markets: (markets as Market[]).map((market) =>
             withDerivedMarketStatus(market),
         ),
-        outcomes: (outcomes as MarketOutcome[]) ?? mockOutcomes,
+        outcomes: (outcomes as MarketOutcome[]) ?? [],
     };
 }
 
@@ -117,24 +140,16 @@ export async function getMarketBySlug(slug: string): Promise<{
     trades: Trade[];
 }> {
     const supabase = await createServerSupabaseClient();
-    if (!supabase) {
-        const market = mockMarkets.find((m) => m.slug === slug) ?? null;
-        return {
-            market: market ? withDerivedMarketStatus(market) : null,
-            outcomes: market
-                ? mockOutcomes.filter((o) => o.market_id === market.id)
-                : [],
-            trades: market
-                ? mockTrades.filter((t) => t.market_id === market.id)
-                : [],
-        };
-    }
+    if (!supabase) return sampleMarketBySlug(slug);
 
-    const { data: market } = await supabase
+    const { data: market, error } = await supabase
         .from("markets")
         .select("*")
         .eq("slug", slug)
         .single();
+
+    // The markets list shows sample markets when the database is unreachable, so their pages must open too.
+    if (error && error.code !== NO_ROWS) return sampleMarketBySlug(slug);
 
     if (!market) {
         return { market: null, outcomes: [], trades: [] };

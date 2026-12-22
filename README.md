@@ -1,5 +1,9 @@
 # Hack Odds
 
+[![Hack Odds demo](media/demo.gif)](media/demo.mp4)
+
+[Watch the 24-second demo](media/demo.mp4) or the [hackathon video](https://youtu.be/gmKYY40Durk)
+
 A free-to-play prediction market for hackathons, built on Solana. Players bet in-app credits on questions like "Will total submissions exceed 120?" or "Which track gets the most submissions?". Trades, positions and payouts settle on-chain on devnet.
 
 Built solo at HackSMU 2026.

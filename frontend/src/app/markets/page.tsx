@@ -11,7 +11,7 @@ export default async function MarketsPage({
     searchParams: Promise<{ q?: string; status?: string; sort?: string }>;
 }) {
     const query = await searchParams;
-    const { markets, outcomes } = await getDashboardData();
+    const { markets, outcomes, isSample } = await getDashboardData();
     const q = (query.q ?? "").toLowerCase();
     const status = query.status ?? "all";
     const sort = query.sort ?? "close-time";
@@ -37,15 +37,6 @@ export default async function MarketsPage({
             new Date(a.close_time).getTime() - new Date(b.close_time).getTime()
         );
     });
-
-    if (sorted.length === 0) {
-        return (
-            <EmptyState
-                title="No markets match your filter"
-                description="Try a different query, status, or sort option."
-            />
-        );
-    }
 
     return (
         <div className="space-y-6">
@@ -74,6 +65,20 @@ export default async function MarketsPage({
                 </button>
             </form>
 
+            {isSample ? (
+                <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+                    Sample markets. The live database is offline, so trading is
+                    turned off.
+                </p>
+            ) : null}
+
+            {sorted.length === 0 ? (
+                <EmptyState
+                    title="No markets match your filter"
+                    description="Try a different query, status, or sort option."
+                />
+            ) : null}
+
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {sorted.map((market) => (
                     <MarketCard
@@ -86,10 +91,12 @@ export default async function MarketsPage({
                 ))}
             </div>
 
-            <div>
-                <h2 className="mb-3 text-xl font-semibold">Table View</h2>
-                <MarketTable markets={sorted} outcomes={outcomes} />
-            </div>
+            {sorted.length > 0 ? (
+                <div>
+                    <h2 className="mb-3 text-xl font-semibold">Table View</h2>
+                    <MarketTable markets={sorted} outcomes={outcomes} />
+                </div>
+            ) : null}
         </div>
     );
 }

@@ -89,7 +89,6 @@ jobs:
         run: |
           set -eu
           OUT="$GITHUB_WORKSPACE/out-e2e"; mkdir -p "$OUT"
-          cp /tmp/validator.log "$OUT/" 2>/dev/null || true
           echo "commit=${GITHUB_SHA}" >> "$OUT/run.txt"
           echo "outcome=${{ steps.run.outcome }}" >> "$OUT/run.txt"
           echo "run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >> "$OUT/run.txt"
@@ -105,7 +104,11 @@ jobs:
             split -b 90m -d "$OUT/media.tgz.enc" "$OUT/media.tgz.enc.part" && rm "$OUT/media.tgz.enc"
           fi
           git clone -q --depth 1 -b staging-info "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" pub
-          rm -rf pub/e2e-local && mkdir -p pub/e2e-local && cp -r "$OUT"/. pub/e2e-local/
+          # Publish only results and the encrypted media. Other logs hold local
+          # Supabase keys and server output, so they stay on the runner.
+          rm -rf pub/e2e-local && mkdir -p pub/e2e-local
+          for f in run.txt status.txt e2e.log stitch.log media.key.enc; do [ -f "$OUT/$f" ] && cp "$OUT/$f" pub/e2e-local/; done
+          cp "$OUT"/media.tgz.enc.part* pub/e2e-local/ 2>/dev/null || true
           cd pub
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

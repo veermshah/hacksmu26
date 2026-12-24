@@ -4,5 +4,6 @@ schema: ok
 setup: ok
 next-build: ok
 e2e-install: ok
-e2e: FAILED (exit 1)
+e2e: ok
 stitch: ok
+done: ok

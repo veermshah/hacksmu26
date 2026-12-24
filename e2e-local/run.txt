@@ -1,3 +1,3 @@
-commit=5d9f07a57308e2847a6a630058b02c93da421d97
-outcome=failure
-run=https://github.com/veermshah/hacksmu26/actions/runs/51561030475
+commit=ecf215f83e8698ea5d208f4f87a2574b684c2782
+outcome=success
+run=https://github.com/veermshah/hacksmu26/actions/runs/51562963299

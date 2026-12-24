@@ -1,62 +1,6 @@
 
 Running 1 test using 1 worker
 
-  ✘  1 [chromium] › demo.spec.ts:385:1 › organizer runs an event, attendee trades and claims winnings (2.7m)
+  ✓  1 [chromium] › demo.spec.ts:385:1 › organizer runs an event, attendee trades and claims winnings (2.7m)
 
-
-  1) [chromium] › demo.spec.ts:385:1 › organizer runs an event, attendee trades and claims winnings › 14. Attendee claims the winnings 
-
-    Error: expect(locator).toBeVisible() failed
-
-    Locator: getByRole('button', { name: 'Claimed', exact: true })
-    Expected: visible
-    Timeout: 15000ms
-    Error: element(s) not found
-
-    Call log:
-      - Expect "toBeVisible" getByRole('button', { name: 'Claimed', exact: true }) with timeout 15000ms
-      - waiting for getByRole('button', { name: 'Claimed', exact: true })
-
-
-      707 |       await claimButton.click();
-      708 |       await waitForTx(att, timeline, /^Claimed [\d,.]+ credits/, "Claiming");
-    > 709 |       await expect(att.getByRole("button", { name: "Claimed", exact: true })).toBeVisible();
-          |                                                                               ^
-      710 |       await expect.poll(() => readBalance(att), { timeout: 60_000 }).toBeGreaterThan(balanceBefore + claimable - 0.02);
-      711 |       await caption(att, `Attendee: +${Math.round(claimable)} credits added to the balance`);
-      712 |       await pause(att, 2500);
-        at /home/runner/work/hacksmu26/hacksmu26/e2e/demo.spec.ts:709:79
-        at /home/runner/work/hacksmu26/hacksmu26/e2e/demo.spec.ts:686:5
-
-    attachment #1: organizer video (video/webm) ────────────────────────────────────────────────────
-    test-results/demo-organizer-runs-an-eve-ddcc9--trades-and-claims-winnings-chromium/attachments/organizer-video-d6b3ffda75c253909f7ab79a476f1245eda7f1a5.webm
-    ────────────────────────────────────────────────────────────────────────────────────────────────
-
-    attachment #2: attendee video (video/webm) ─────────────────────────────────────────────────────
-    test-results/demo-organizer-runs-an-eve-ddcc9--trades-and-claims-winnings-chromium/attachments/attendee-video-9b3991b6dbba1213956137e3bd22e47c24a8e6f5.webm
-    ────────────────────────────────────────────────────────────────────────────────────────────────
-
-    attachment #3: timeline (application/json) ─────────────────────────────────────────────────────
-    test-results/demo-organizer-runs-an-eve-ddcc9--trades-and-claims-winnings-chromium/attachments/timeline-69fb34bb72c28f27aca089f655467f86cc856260.json
-    ────────────────────────────────────────────────────────────────────────────────────────────────
-
-    attachment #4: screenshot (image/png) ──────────────────────────────────────────────────────────
-    test-results/demo-organizer-runs-an-eve-ddcc9--trades-and-claims-winnings-chromium/test-failed-1.png
-    ────────────────────────────────────────────────────────────────────────────────────────────────
-
-    attachment #5: screenshot (image/png) ──────────────────────────────────────────────────────────
-    test-results/demo-organizer-runs-an-eve-ddcc9--trades-and-claims-winnings-chromium/test-failed-2.png
-    ────────────────────────────────────────────────────────────────────────────────────────────────
-
-    Error Context: test-results/demo-organizer-runs-an-eve-ddcc9--trades-and-claims-winnings-chromium/error-context.md
-
-    attachment #7: trace (application/zip) ─────────────────────────────────────────────────────────
-    test-results/demo-organizer-runs-an-eve-ddcc9--trades-and-claims-winnings-chromium/trace.zip
-    Usage:
-
-        npx playwright show-trace test-results/demo-organizer-runs-an-eve-ddcc9--trades-and-claims-winnings-chromium/trace.zip
-
-    ────────────────────────────────────────────────────────────────────────────────────────────────
-
-  1 failed
-    [chromium] › demo.spec.ts:385:1 › organizer runs an event, attendee trades and claims winnings ─
+  1 passed (2.9m)

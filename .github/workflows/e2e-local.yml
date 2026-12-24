@@ -1,0 +1,116 @@
+# Full end-to-end run and demo video against a LOCAL Solana validator, so it
+# needs no devnet SOL. Builds hack_odds, deploys it to solana-test-validator,
+# starts a local Supabase and the app, and runs the Playwright demo test.
+# Runs on pushes to the e2e-local branch. Videos are published only encrypted
+# (to ci/staging-keys.pub) on the staging-info branch under e2e-local/.
+name: e2e-local
+
+on:
+  push:
+    branches: [e2e-local]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: e2e-local
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      SOLANA_VERSION: v2.3.0
+      ANCHOR_VERSION: 0.32.1
+      SOLANA_RPC_URL: http://127.0.0.1:8899
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.8.0
+
+      - name: Cache toolchains
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/share/solana
+            ~/.cargo/bin
+            ~/.cache/solana
+          key: toolchain-${{ env.SOLANA_VERSION }}-anchor-${{ env.ANCHOR_VERSION }}-v1
+
+      - name: Install Solana, Anchor and tools
+        run: |
+          set -eux
+          sudo apt-get update -qq && sudo apt-get install -y -qq libudev-dev pkg-config ffmpeg postgresql-client
+          if [ ! -x "$HOME/.local/share/solana/install/active_release/bin/solana" ]; then
+            sh -c "$(curl -sSfL https://release.anza.xyz/${SOLANA_VERSION}/install)"
+          fi
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
+          if ! command -v anchor >/dev/null || ! anchor --version | grep -q "$ANCHOR_VERSION"; then
+            cargo install --git https://github.com/solana-foundation/anchor --tag "v${ANCHOR_VERSION}" anchor-cli --locked --force
+          fi
+          npm ci
+
+      - name: Build and deploy hack_odds to a local validator
+        run: |
+          set -eux
+          mkdir -p ~/local-keys
+          solana-keygen new --no-bip39-passphrase --silent -o ~/local-keys/deployer.json
+          solana-keygen new --no-bip39-passphrase --silent -o ~/local-keys/program.json
+          mkdir -p ~/.config/solana && cp ~/local-keys/deployer.json ~/.config/solana/id.json
+          cd contracts
+          mkdir -p target/deploy && cp ~/local-keys/program.json target/deploy/hack_odds-keypair.json
+          anchor keys sync
+          anchor build
+          (solana-test-validator --reset --quiet --ledger /tmp/ledger > /tmp/validator.log 2>&1 &)
+          for i in $(seq 1 60); do solana cluster-version --url "$SOLANA_RPC_URL" && break; sleep 2; done
+          solana airdrop 500 "$(solana-keygen pubkey ~/local-keys/deployer.json)" --url "$SOLANA_RPC_URL"
+          solana program deploy target/deploy/hack_odds.so --program-id ~/local-keys/program.json \
+            --keypair ~/local-keys/deployer.json --upgrade-authority ~/local-keys/deployer.json --url "$SOLANA_RPC_URL"
+
+      - name: End-to-end demo
+        id: run
+        run: ci/e2e.sh
+        env:
+          OUT: ${{ github.workspace }}/out-e2e
+          KEYS: /home/runner/local-keys
+
+      - name: Publish results to staging-info/e2e-local
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          OUT="$GITHUB_WORKSPACE/out-e2e"; mkdir -p "$OUT"
+          echo "commit=${GITHUB_SHA}" >> "$OUT/run.txt"
+          echo "outcome=${{ steps.run.outcome }}" >> "$OUT/run.txt"
+          echo "run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >> "$OUT/run.txt"
+          # Only the stitched film, screenshots and the failure context: raw videos and traces are too big for git.
+          (cd "$GITHUB_WORKSPACE/e2e" && find demo test-results -type f \( -name '*.mp4' -o -name '*.png' -o -name '*.md' -o -name '*.json' \) 2>/dev/null > /tmp/media.list) || true
+          tar -czf media.tgz -C "$GITHUB_WORKSPACE/e2e" -T /tmp/media.list 2>/dev/null || true
+          if [ -s media.tgz ]; then
+            openssl rand -out k.bin 32
+            openssl enc -aes-256-cbc -pbkdf2 -salt -in media.tgz -out "$OUT/media.tgz.enc" -pass file:k.bin
+            openssl pkeyutl -encrypt -pubin -inkey ci/staging-keys.pub -pkeyopt rsa_padding_mode:oaep -in k.bin -out "$OUT/media.key.enc"
+            rm -f k.bin media.tgz
+            # GitHub refuses files over 100 MB: split the encrypted archive.
+            split -b 90m -d "$OUT/media.tgz.enc" "$OUT/media.tgz.enc.part" && rm "$OUT/media.tgz.enc"
+          fi
+          git clone -q --depth 1 -b staging-info "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" pub
+          # Publish only results and the encrypted media. Other logs hold local
+          # Supabase keys and server output, so they stay on the runner.
+          rm -rf pub/e2e-local && mkdir -p pub/e2e-local
+          for f in run.txt status.txt e2e.log stitch.log media.key.enc; do [ -f "$OUT/$f" ] && cp "$OUT/$f" pub/e2e-local/; done
+          cp "$OUT"/media.tgz.enc.part* pub/e2e-local/ 2>/dev/null || true
+          cd pub
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -qm "e2e-local run ${GITHUB_RUN_ID} (${{ steps.run.outcome }})"
+          git push -q origin staging-info

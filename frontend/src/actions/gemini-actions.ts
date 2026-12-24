@@ -1,6 +1,11 @@
 "use server";
 
 import type { GenerateMarketDraftResult } from "@/types/ai-market";
+import { PublicKey } from "@solana/web3.js";
+import { reserveGeminiDraft } from "@/lib/server/gemini-usage";
+import { getRateLimiter, LIMITS } from "@/lib/server/rate-limit";
+import { getRoleOnchain } from "@/lib/server/roles";
+import { getSession } from "@/lib/server/session";
 import {
     buildFallbackDraft,
     coerceMarketDraft,
@@ -157,9 +162,31 @@ function tryParsePayload(text: string): unknown {
         : new Error("Invalid Gemini payload.");
 }
 
+function refusal(error: string): GenerateMarketDraftResult {
+    return { draft: null, validation: null, error, usedFallback: false };
+}
+
+/**
+ * AI market drafting for organizers. Requires a SIWS session with the organizer or admin
+ * role on chain, is rate limited per wallet, and capped app-wide at GEMINI_DAILY_LIMIT
+ * drafts per UTC day (default 200).
+ */
 export async function generateMarketDraft(
     userInput: string,
 ): Promise<GenerateMarketDraftResult> {
+    const session = await getSession();
+    if (!session) return refusal("Sign in as an organizer to use AI drafting.");
+    try {
+        new PublicKey(session.wallet);
+        if ((await getRoleOnchain(session.wallet)) === "player") {
+            return refusal("AI drafting is available to approved organizers.");
+        }
+    } catch {
+        return refusal("Could not check your organizer status. Try again.");
+    }
+    const perWallet = await getRateLimiter().take(`gemini:wallet:${session.wallet}`, LIMITS.geminiWallet);
+    if (!perWallet.allowed) return refusal("You've drafted a lot recently. Try again in a few minutes.");
+
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
         return {
@@ -180,13 +207,19 @@ export async function generateMarketDraft(
         };
     }
 
+    const quota = await reserveGeminiDraft();
+    if (!quota.allowed) {
+        return refusal(`AI drafting hit today's limit of ${quota.limit} drafts. Write the market by hand or try tomorrow.`);
+    }
+
     const nowIso = new Date().toISOString();
     const prompt = buildPrompt(trimmedInput, nowIso);
 
     try {
-        const response = await fetch(`${GEMINI_ENDPOINT}?key=${apiKey}`, {
+        const response = await fetch(GEMINI_ENDPOINT, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+            signal: AbortSignal.timeout(20_000),
             body: JSON.stringify({
                 contents: [{ parts: [{ text: prompt }] }],
                 generationConfig: {
@@ -199,13 +232,8 @@ export async function generateMarketDraft(
         });
 
         if (!response.ok) {
-            const errText = await response.text().catch(() => response.statusText);
-            return {
-                draft: null,
-                validation: null,
-                error: `Gemini API error (${response.status}): ${errText}`,
-                usedFallback: false,
-            };
+            console.error("[gemini] API error", response.status, await response.text().catch(() => ""));
+            return refusal(`AI drafting failed (${response.status}). Try again or write the market by hand.`);
         }
 
         const json = await response.json();

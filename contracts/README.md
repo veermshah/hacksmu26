@@ -1,173 +1,135 @@
-# HackOdds Contracts (Anchor)
+# HackOdds contracts (Anchor 0.32.1)
 
-Solana-first prediction market contract workspace for HackOdds.
+The `hack_odds` Solana program: free-to-play prediction markets priced with an
+LMSR market maker. The full contract shared with the server and UI is
+[`docs/prod-v2-spec.md`](../docs/prod-v2-spec.md).
 
-## Scope for this scaffold
+- **Credits are play money inside the program.** Each wallet has a
+  `UserAccount` with a `balance` in micro-credits (6 decimals). There is no SPL
+  token, no mint and no transfer instruction, so credits cannot be moved between
+  users or cashed out.
+- **Signup grant once.** `register_user` creates the `UserAccount` with plain
+  `init` and credits `config.signup_grant` (1,000 credits by default). A second
+  call fails because the account already exists.
+- **Admin is the upgrade authority.** `initialize_config` checks the
+  ProgramData account: only the program's upgrade authority can create Config,
+  once.
+- **Gasless-ready.** Every user instruction takes a separate `payer` signer for
+  fees and rent, so the server's sponsor wallet can pay and players need no SOL.
+- **Every claim is payable.** After each buy, sell and claim the program checks
+  `pool >= max(q)` (before resolution) or `pool >= q[winning]` (after) and
+  fails with `PoolInvariant` otherwise.
 
-- On-chain source of truth for: market creation, trading, close, resolve, payout.
-- Off-chain (frontend/Supabase/indexer) for: charts, search, activity feed, leaderboard, analytics.
-- Cluster: devnet-only by default.
-- Trading token: SolHackCoin (SHC) SPL mint.
+Program ID: `5L1zpnbgDyqcWeqKXp3cBmxhZ3kkX9GmsuZuajSxwme5` (devnet).
 
-## Workspace layout
+## Layout
 
-- `programs/hack_odds`: Anchor program
-- `tests`: Anchor test scaffold
-- `scripts`: devnet token setup scripts (create/mint SHC)
-- `migrations`: deploy hook
+| Path | What |
+| --- | --- |
+| `programs/hack_odds/src/lib.rs` | Instructions and account constraints (thin: load accounts, call `logic`, emit events) |
+| `programs/hack_odds/src/logic.rs` | All rules as pure functions on `&mut Market / Position / UserAccount` |
+| `programs/hack_odds/src/lmsr.rs` | Fixed-point LMSR (i128, scale 1e12) |
+| `programs/hack_odds/src/state.rs` | Accounts, seeds, limits |
+| `programs/hack_odds/src/events.rs`, `errors.rs` | Events and error codes from the spec |
+| `programs/hack_odds/src/tests.rs` | Host tests (no validator) |
+| `tests/hack_odds.ts` | Anchor integration tests (local validator) |
+| `tools/idl-gen` | Builds the IDL on the host without the anchor CLI |
+| `scripts/` | `init_market.ts`, `validate_env.ts` |
 
-## Program instructions
+## Accounts and instructions
 
-- `initialize_market`
-- `initialize_outcomes`
-- `buy_shares`
-- `sell_shares`
-- `close_market`
-- `resolve_market`
-- `claim_payout`
+| Account | Seeds |
+| --- | --- |
+| Config | `["config"]` |
+| UserAccount | `["user", authority]` |
+| Organizer | `["organizer", authority]` |
+| Market | `["market", sha256(slug)]` |
+| Position | `["position", market, user]` |
 
-## PDA seed plan
+| Instruction | Who | Notes |
+| --- | --- | --- |
+| `initialize_config(signup_grant, max_liquidity_b)` | upgrade authority | needs `program` and `program_data` accounts |
+| `set_organizer(active)` | admin | creates or updates Organizer |
+| `register_user()` | anyone, once | credits the signup grant |
+| `create_market(slug_hash, question, outcome_labels, liquidity_b, close_time)` | admin, or active organizer | pass `organizer: null` for the admin; funds pool with `ceil(b ln n)` |
+| `buy(outcome, shares, max_cost)` | registered user | market Open and before close_time; creates Position on first buy |
+| `sell(outcome, shares, min_proceeds)` | position owner | same conditions |
+| `close_market()` | creator or admin; anyone after close_time | |
+| `resolve_market(winning_outcome)` | creator or admin | market must be Closed |
+| `claim()` | position owner | 1 credit per winning share; subtracts from pool and `q[winning]` |
 
-- Market PDA: `['market', market_slug_hash]`
-- Outcome PDA: `['outcome', market_pubkey, outcome_index]`
-- Position PDA: `['position', user_pubkey, market_pubkey, outcome_index]`
-- Vault authority PDA: `['vault_auth', market_pubkey]`
-- Vault state PDA: `['vault_state', market_pubkey]`
-- Config/admin PDA (optional): `['config']`
+`UserAccount.realized_pnl` is net credit flow from trading (minus cost on buy,
+plus proceeds on sell, plus payout on claim). `Position.cost_basis` is net
+credits put into that market (buys minus sells, floored at 0).
 
-## Account model
+## Pricing (LMSR)
 
-### Market
+`C(q) = b * ln(sum_i exp(q_i / b))`, computed as log-sum-exp with the max
+factored out, in i128 fixed point (scale 1e12, series at 1e18):
 
-- `authority`
-- `market_slug_hash`
-- `question`
-- `market_type`
-- `close_time`
-- `status`
-- `outcome_count`
-- `winning_outcome_index` (optional)
-- `total_volume`
-- `mint`
-- `bump`
-- `created_at`
+- buy cost = `ceil(C(q + d e_i) - C(q))`, at least 1 micro-credit
+- sell proceeds = `floor(C(q) - C(q - d e_i))`
+- price_i = `exp(q_i/b) / sum_j exp(q_j/b)`
+- `exp(-x)`: range reduction by ln 2, then a Taylor series
+- `ln(y)`: `y = 2^k m`, `ln m = 2 atanh((m-1)/(m+1))` series
 
-### Outcome
+Because all trades are priced from one potential function, rounded against the
+trader, the pool always holds at least `C(q) >= max(q)`, and no sequence of
+trades that returns q to where it started can make money.
 
-- `market`
-- `outcome_index`
-- `label`
-- `total_shares`
-- `total_volume`
-- `bump`
-
-### Position
-
-- `user`
-- `market`
-- `outcome_index`
-- `shares`
-- `average_cost`
-- `claimed`
-- `bump`
-
-### Config (optional)
-
-- `admin`
-- `bump`
-
-## Pricing model (hackathon-simple)
-
-Uses deterministic linear pricing in basis points:
-
-`price_bps = BASE_PRICE_BPS + ((total_shares / PRICE_SHARE_BUCKET) * PRICE_STEP_BPS)`
-
-This gives:
-
-- simple on-chain buy/sell path
-- easy explanation to judges
-- low account complexity
-
-## SHC token scripts
-
-- `scripts/create_shc.ts`: create SHC mint on devnet, create recipient ATA, optionally mint initial supply
-- `scripts/mint_shc.ts`: mint additional SHC to any recipient ATA
-- `scripts/setup_shc.ts`: one-shot setup wrapper
-- `scripts/faucet_local.ts`: optional local development minting helper
-- `scripts/shc-cli-commands.md`: optional Solana CLI + SPL CLI command set
-
-Use `.env.example` as template and keep real secrets in `.env` only.
-
-## SolHackCoin setup (devnet)
-
-### Option A: Modern JS tooling (recommended)
-
-1. Copy `.env.example` to `.env` and set values:
-	- `SOLANA_KEYPAIR_PATH` (recommended) or `SOLANA_PAYER_SECRET`
-	- `SOLANA_CLUSTER=devnet`
-	- `SOLANA_RPC_URL=https://api.devnet.solana.com`
-	- `SHC_DECIMALS=6`
-	- optional `SHC_RECIPIENT` and `SHC_INITIAL_SUPPLY_BASE_UNITS`
-2. Run:
+The TypeScript port (`frontend/src/lib/lmsr.ts`) must match bit for bit. Golden
+vectors live in [`docs/lmsr-vectors.json`](../docs/lmsr-vectors.json). They are
+generated from the Rust code; regenerate after any change to `lmsr.rs`:
 
 ```bash
 cd contracts
-npm install
-npm run create:shc
+REGEN_LMSR_VECTORS=1 cargo test lmsr_vectors
 ```
 
-This command will:
-- create SHC mint on devnet
-- create the associated token account for the recipient wallet
-- optionally mint initial supply if `SHC_INITIAL_SUPPLY_BASE_UNITS > 0`
-- print mint address and token account address
+`cargo test` fails if the committed file is stale.
 
-Mint more SHC later:
+## Bugs fixed from the hackathon version
 
-```bash
-npm run mint:shc
-```
+1. Linear pricing priced a whole buy at the start price and bucketed supply by
+   100 base units, so buying then selling drained the vault
+   (`old_linear_pricing_buy_low_sell_high_drained_the_vault`; LMSR version:
+   `lmsr_same_attack_loses_money`, `round_trips_never_profit`).
+2. Payouts could exceed the pot (1 credit per share while shares cost 0.50).
+   Now checked on chain; `property_pool_always_covers_every_claim` runs 2,000
+   random multi-user sequences and pays every winner for every outcome.
+3. Credits were a transferable SPL token. Now an in-program balance.
+4. The signup grant could be refilled. Now plain `init`, once per user.
+5. `initialize_config` used `init_if_needed`, so the first caller became admin.
+   Now only the upgrade authority, plain `init`.
 
-### Option B: Solana CLI + SPL CLI (optional)
-
-See `scripts/shc-cli-commands.md` for exact command sequence.
-
-## Metadata note
-
-SPL mint creation does not enforce token name/symbol by default.
-
-- Keep metadata optional for hackathon scope.
-- Frontend should display this mint as `SolHackCoin (SHC)`.
-- Add Metaplex metadata later if needed.
-
-## Local faucet/test helper (optional)
-
-For local validator or throwaway test wallets:
+## Commands
 
 ```bash
-npm run faucet:local
-```
-
-This creates a temporary mint and mints test balances to generated wallets for local testing.
-
-## First-run commands
-
-```bash
-npm install
 cd contracts
+
+# Host tests: LMSR math, every rule, property tests, golden vectors. No validator needed.
+cargo test
+cargo fmt --check && cargo clippy --all-targets
+
+# IDL without the anchor CLI (writes target/idl, target/types and
+# ../frontend/lib/solana/idl/hack-odds.json). The IDL builder needs nightly
+# features; RUSTC_BOOTSTRAP lets the stable toolchain build it.
+npm run idl
+
+# Type-check the TypeScript tests and scripts (needs target/types from anchor build or npm run idl)
+npm run typecheck
+
+# With the Solana and Anchor 0.32.1 CLIs installed:
 anchor build
-anchor test
-npm run create:shc
-npm run mint:shc
+anchor test          # local validator; Anchor.toml loads the program as upgradeable
+npm run validate:env
+npm run init:market  # see .env.example; INIT_CONFIG=true for the first run
+anchor deploy --provider.cluster devnet
 ```
 
-From the monorepo root, the matching frontend build command is:
+`anchor test` deploys to the declared program ID, so it needs
+`target/deploy/hack_odds-keypair.json` for `5L1zpnbg…`. Without that key, run
+`anchor keys sync` in a scratch checkout to test under a throwaway ID, and do not
+commit the changed `declare_id!`.
 
-```bash
-npm run build:frontend
-```
-
-## Notes
-
-- Program ID in this scaffold is placeholder and should be replaced by `anchor keys list` + `anchor keys sync` before deployment.
-- Keep private keys out of git and never use mainnet keys for hackathon testing.
+Never commit keypairs. `.env` and `target/` are git-ignored.

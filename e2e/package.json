@@ -1,0 +1,18 @@
+{
+  "name": "hackodds-e2e",
+  "private": true,
+  "description": "End-to-end demo test for HackOdds (doubles as the product demo video).",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "report": "playwright show-report",
+    "stitch": "node stitch-demo.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "20.19.0",
+    "typescript": "5.9.3"
+  }
+}

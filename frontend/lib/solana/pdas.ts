@@ -1,73 +1,36 @@
 import { PublicKey } from "@solana/web3.js";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { getHackOddsProgramId } from "../anchor/client";
+import { getHackOddsProgramId } from "./program-id";
 
-export const PDA_SEEDS = {
-  market: "market",
-  outcome: "outcome",
-  position: "position",
-  vaultAuth: "vault_auth",
-  vaultState: "vault_state",
-  config: "config",
-} as const;
+const enc = new TextEncoder();
+const seed = (s: string) => enc.encode(s);
 
-export async function slugToHashBytes(slug: string): Promise<Uint8Array> {
-  const data = new TextEncoder().encode(slug);
-  return sha256(data);
+/** sha256 of the market slug (the slug itself lives off-chain). */
+export function slugHash(slug: string): Uint8Array {
+  return sha256(enc.encode(slug));
 }
 
-export function deriveConfigPda(programId: PublicKey = getHackOddsProgramId()): [PublicKey, number] {
-  return PublicKey.findProgramAddressSync([Buffer.from(PDA_SEEDS.config)], programId);
+export function deriveConfigPda(programId = getHackOddsProgramId()): PublicKey {
+  return PublicKey.findProgramAddressSync([seed("config")], programId)[0];
 }
 
-export async function deriveMarketPda(marketSlug: string, programId: PublicKey = getHackOddsProgramId()): Promise<[PublicKey, number, Uint8Array]> {
-  const hash = await slugToHashBytes(marketSlug);
-  const [pda, bump] = PublicKey.findProgramAddressSync(
-    [Buffer.from(PDA_SEEDS.market), Buffer.from(hash)],
-    programId,
-  );
-  return [pda, bump, hash];
+export function deriveUserAccountPda(authority: PublicKey, programId = getHackOddsProgramId()): PublicKey {
+  return PublicKey.findProgramAddressSync([seed("user"), authority.toBytes()], programId)[0];
 }
 
-export function deriveOutcomePda(
-  market: PublicKey,
-  outcomeIndex: number,
-  programId: PublicKey = getHackOddsProgramId(),
-): [PublicKey, number] {
-  return PublicKey.findProgramAddressSync(
-    [Buffer.from(PDA_SEEDS.outcome), market.toBuffer(), Buffer.from([outcomeIndex])],
-    programId,
-  );
+export function deriveOrganizerPda(authority: PublicKey, programId = getHackOddsProgramId()): PublicKey {
+  return PublicKey.findProgramAddressSync([seed("organizer"), authority.toBytes()], programId)[0];
 }
 
-export function derivePositionPda(
-  user: PublicKey,
-  market: PublicKey,
-  outcomeIndex: number,
-  programId: PublicKey = getHackOddsProgramId(),
-): [PublicKey, number] {
-  return PublicKey.findProgramAddressSync(
-    [Buffer.from(PDA_SEEDS.position), user.toBuffer(), market.toBuffer(), Buffer.from([outcomeIndex])],
-    programId,
-  );
+export function deriveMarketPdaFromHash(hash: Uint8Array, programId = getHackOddsProgramId()): PublicKey {
+  if (hash.length !== 32) throw new RangeError("slug hash must be 32 bytes");
+  return PublicKey.findProgramAddressSync([seed("market"), hash], programId)[0];
 }
 
-export function deriveVaultAuthorityPda(
-  market: PublicKey,
-  programId: PublicKey = getHackOddsProgramId(),
-): [PublicKey, number] {
-  return PublicKey.findProgramAddressSync(
-    [Buffer.from(PDA_SEEDS.vaultAuth), market.toBuffer()],
-    programId,
-  );
+export function deriveMarketPda(slug: string, programId = getHackOddsProgramId()): PublicKey {
+  return deriveMarketPdaFromHash(slugHash(slug), programId);
 }
 
-export function deriveVaultStatePda(
-  market: PublicKey,
-  programId: PublicKey = getHackOddsProgramId(),
-): [PublicKey, number] {
-  return PublicKey.findProgramAddressSync(
-    [Buffer.from(PDA_SEEDS.vaultState), market.toBuffer()],
-    programId,
-  );
+export function derivePositionPda(market: PublicKey, owner: PublicKey, programId = getHackOddsProgramId()): PublicKey {
+  return PublicKey.findProgramAddressSync([seed("position"), market.toBytes(), owner.toBytes()], programId)[0];
 }

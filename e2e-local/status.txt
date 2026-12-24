@@ -1,0 +1,9 @@
+supabase-init: ok
+supabase-start: ok
+schema: ok
+setup: ok
+next-build: ok
+e2e-install: ok
+e2e: ok
+stitch: ok
+done: ok

@@ -1,0 +1,6 @@
+
+Running 1 test using 1 worker
+
+  ✓  1 [chromium] › demo.spec.ts:378:1 › organizer runs an event, attendee trades and claims winnings (1.7m)
+
+  1 passed (1.9m)

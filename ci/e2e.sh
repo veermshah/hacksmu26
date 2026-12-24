@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end run: local Supabase + local `next start` against the devnet STAGING
-# program, then the Playwright demo test (which records the demo video).
+# (or local validator) program, then the Playwright demo test (records the video).
 # Run by the e2e job in .github/workflows/staging-devnet.yml. Devnet only.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

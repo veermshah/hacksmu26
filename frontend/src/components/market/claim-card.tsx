@@ -13,10 +13,12 @@ export function ClaimButton({
     market,
     claimable,
     size = "md",
+    onClaimed,
 }: {
     market: MarketDetail;
     claimable: number;
     size?: "sm" | "md" | "lg";
+    onClaimed?: (amount: number) => void;
 }) {
     const trade = useTradeAdapter(market);
     const { toast } = useToast();
@@ -29,6 +31,7 @@ export function ClaimButton({
         try {
             await trade.claim();
             setDone(true);
+            onClaimed?.(claimable);
             toast({ tone: "success", title: `Claimed ${formatCredits(claimable)} credits`, description: "Added to your balance." });
             router.refresh();
         } catch (error) {
@@ -46,7 +49,24 @@ export function ClaimButton({
 }
 
 export function ClaimCard({ market, claimable }: { market: MarketDetail; claimable: number }) {
-    if (!(claimable > 0)) return null;
+    // After a claim the page refreshes and the server reports nothing left to claim.
+    // Keep the card up, marked as claimed, so the payout doesn't just vanish.
+    const [claimed, setClaimed] = useState<number | null>(null);
+    if (claimed === null && !(claimable > 0)) return null;
+    if (claimed !== null) {
+        return (
+            <div className="flex flex-col gap-4 rounded-card border border-accent-ink/40 bg-accent-soft p-5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-3">
+                    <PartyPopper className="mt-0.5 size-6 shrink-0 text-accent-ink" aria-hidden />
+                    <div>
+                        <p className="font-semibold">You called it.</p>
+                        <p className="text-sm text-muted">{formatCredits(claimed)} credits were added to your balance.</p>
+                    </div>
+                </div>
+                <Button disabled>Claimed</Button>
+            </div>
+        );
+    }
     return (
         <div className="flex flex-col gap-4 rounded-card border border-accent-ink/40 bg-accent-soft p-5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-3">
@@ -58,7 +78,7 @@ export function ClaimCard({ market, claimable }: { market: MarketDetail; claimab
                     </p>
                 </div>
             </div>
-            <ClaimButton market={market} claimable={claimable} />
+            <ClaimButton market={market} claimable={claimable} onClaimed={setClaimed} />
         </div>
     );
 }

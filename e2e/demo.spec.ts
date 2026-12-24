@@ -113,21 +113,22 @@ function drawCaption(caption: Caption | null) {
     el.style.cssText = [
       "position:fixed",
       "inset:auto",
-      "top:14px",
+      "bottom:22px",
       "left:50%",
       "transform:translateX(-50%)",
       "margin:0",
       "z-index:2147483647",
       "pointer-events:none",
-      "max-width:min(90vw,1100px)",
-      "padding:12px 26px",
+      "width:max-content",
+      "max-width:min(80vw,620px)",
+      "padding:10px 22px",
       "border:0",
       "border-radius:14px",
       "background:rgba(9,9,14,0.82)",
       "box-shadow:0 8px 30px rgba(0,0,0,0.35)",
       "color:#fff",
       "text-align:center",
-      "font:600 24px/1.3 system-ui,-apple-system,Segoe UI,sans-serif",
+      "font:600 22px/1.3 system-ui,-apple-system,Segoe UI,sans-serif",
       "overflow:visible",
     ].join(";");
     document.body.appendChild(el);
@@ -216,7 +217,7 @@ class Timeline {
   }
 
   /** Runs a slow wait on this page and marks it to play faster in the stitched demo. */
-  async fastForward<T>(page: Page, fn: () => Promise<T>, speed = 6): Promise<T> {
+  async fastForward<T>(page: Page, fn: () => Promise<T>, speed = 4): Promise<T> {
     this.close();
     this.open(page, speed);
     try {
@@ -232,9 +233,15 @@ class Timeline {
   }
 }
 
+/**
+ * Pauses stretch the film so each step can be read (MLH asks for a 2 to 3 minute demo).
+ * E2E_PAUSE_SCALE=1 gives the quick version.
+ */
+const PAUSE_SCALE = Number(process.env.E2E_PAUSE_SCALE ?? "1.8") || 1;
+
 /** Short deliberate pause so the video is watchable. */
 async function pause(page: Page, ms = 2000) {
-  await page.waitForTimeout(ms);
+  await page.waitForTimeout(Math.round(ms * PAUSE_SCALE));
 }
 
 // ---------------------------------------------------------------------------------------
@@ -256,7 +263,7 @@ async function waitForTx(
   timeline: Timeline,
   success: RegExp,
   what: string,
-  sub = "Confirming on Solana devnet…",
+  sub = "Confirming on Solana…",
 ) {
   const { text } = captions.get(page) ?? { text: "" };
   await caption(page, text, sub);
@@ -738,6 +745,8 @@ test("organizer runs an event, attendee trades and claims winnings", async ({ br
         await expect(att.getByText(`Claimed winnings · ${WINNER} won`)).toBeVisible({ timeout: 5_000 });
       });
       await pause(att, 2500);
+      await caption(att, "HackOdds: free to play, built on Solana, open source under MIT");
+      await pause(att, 3000);
       await caption(att, null);
       await caption(org, null);
     });

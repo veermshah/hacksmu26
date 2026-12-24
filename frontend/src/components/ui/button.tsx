@@ -21,7 +21,7 @@ export const buttonVariants = cva(
                 lg: "h-12 px-6 text-base",
                 icon: "size-11",
             },
-            block: { true: "w-full" },
+            block: { true: "w-full shrink" },
         },
         defaultVariants: { variant: "primary", size: "md" },
     },

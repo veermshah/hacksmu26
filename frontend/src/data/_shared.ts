@@ -79,6 +79,7 @@ export function summaryFromRow(row: MarketRow): MarketSummary {
     outcomes: row.outcome_labels.map((label, index) => ({ index, label, price: prices[index] ?? 0 })),
     volume: credits(row.total_volume),
     traders: row.traders ?? 0,
+    winningOutcome: row.winning_outcome,
   };
 }
 
@@ -111,6 +112,7 @@ export function summaryFromAccount(slug: string, m: MarketAccount, eventSlug: st
     outcomes: m.outcomeLabels.map((label, index) => ({ index, label, price: prices[index] ?? 0 })),
     volume: credits(m.totalVolume),
     traders: 0,
+    winningOutcome: m.winningOutcome,
   };
 }
 

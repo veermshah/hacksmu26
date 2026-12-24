@@ -93,12 +93,16 @@ jobs:
           echo "commit=${GITHUB_SHA}" >> "$OUT/run.txt"
           echo "outcome=${{ steps.run.outcome }}" >> "$OUT/run.txt"
           echo "run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >> "$OUT/run.txt"
-          tar -czf media.tgz -C "$GITHUB_WORKSPACE/e2e" test-results demo playwright-report 2>/dev/null || true
+          # Only the stitched film, screenshots and the failure context: raw videos and traces are too big for git.
+          (cd "$GITHUB_WORKSPACE/e2e" && find demo test-results -type f \( -name '*.mp4' -o -name '*.png' -o -name '*.md' -o -name '*.json' \) 2>/dev/null > /tmp/media.list) || true
+          tar -czf media.tgz -C "$GITHUB_WORKSPACE/e2e" -T /tmp/media.list 2>/dev/null || true
           if [ -s media.tgz ]; then
             openssl rand -out k.bin 32
             openssl enc -aes-256-cbc -pbkdf2 -salt -in media.tgz -out "$OUT/media.tgz.enc" -pass file:k.bin
             openssl pkeyutl -encrypt -pubin -inkey ci/staging-keys.pub -pkeyopt rsa_padding_mode:oaep -in k.bin -out "$OUT/media.key.enc"
             rm -f k.bin media.tgz
+            # GitHub refuses files over 100 MB: split the encrypted archive.
+            split -b 90m -d "$OUT/media.tgz.enc" "$OUT/media.tgz.enc.part" && rm "$OUT/media.tgz.enc"
           fi
           git clone -q --depth 1 -b staging-info "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" pub
           rm -rf pub/e2e-local && mkdir -p pub/e2e-local && cp -r "$OUT"/. pub/e2e-local/

@@ -25,6 +25,8 @@ export interface MarketSummary {
     outcomes: MarketOutcome[];
     volume: number;
     traders: number;
+    /** Index of the winning outcome once resolved, else null. */
+    winningOutcome?: number | null;
 }
 
 export interface TradeRecord {

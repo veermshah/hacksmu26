@@ -75,6 +75,11 @@ export function MarketAdminList({ markets }: { markets: MarketSummary[] }) {
                         <span className="text-xs text-faint" suppressHydrationWarning>
                             {closeLabel(market.closeTime, market.status)}
                         </span>
+                        {market.status === "resolved" && market.winningOutcome != null ? (
+                            <span className="text-xs font-medium text-fg">
+                                Resolved: {market.outcomes[market.winningOutcome]?.label ?? `Outcome ${market.winningOutcome + 1}`}
+                            </span>
+                        ) : null}
                     </div>
                     <Link href={`/markets/${market.slug}`} className="font-medium hover:underline">
                         {market.question}

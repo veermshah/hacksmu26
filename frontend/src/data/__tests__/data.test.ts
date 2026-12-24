@@ -50,6 +50,7 @@ describe("market mapping", () => {
       ],
       volume: 2.5,
       traders: 3,
+      winningOutcome: null,
     });
   });
 
